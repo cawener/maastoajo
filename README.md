@@ -28,3 +28,7 @@ python -m http.server 8000
 ```
 
 ja mene osoitteeseen http://localhost:8000.
+
+## Tekijät ja lisenssit
+
+Moottoriäänet ovat vapaasti lisensoituja nauhoituksia (CC-BY 3.0 ja CC0), ks. [CREDITS.md](CREDITS.md).

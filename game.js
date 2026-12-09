@@ -698,6 +698,9 @@ function showHelp() {
     tips.append(el('li', null, isElectric() ? t.replace('polttoainekanistereita', 'paristoja') : t));
   }
   box.append(tips);
+  box.append(
+    el('p', 'credits', 'Moottoriäänet: Nayckron ja qubodup (CC-BY 3.0), looneybits (CC0) – OpenGameArt.org. Fysiikka: Planck.js.')
+  );
   const actions = el('div', 'g-actions');
   const ok = el('button', 'primary', from === 'menu' ? 'Takaisin' : 'Jatka');
   ok.onclick = () => {

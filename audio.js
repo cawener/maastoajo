@@ -1,4 +1,9 @@
-// audio.js — äänet Web Audio API:lla, ilman äänitiedostoja.
+// audio.js — äänet Web Audio API:lla.
+//
+// Moottori soi oikeista nauhoituksista (sounds/, ks. CREDITS.md): matala
+// dieselmäinen silmukka + kaasulla esiin tuleva kierrossilmukka, joiden
+// toistonopeus seuraa kierroksia. Jos tiedostot eivät lataudu (esim. sivu
+// avattu suoraan levyltä), käytetään alla olevaa syntetisoitua dieseliä.
 //
 // Dieselmoottori (Toyota 3B, 4-sylinterinen nelitahti):
 // - perusääni: sytytystaajuus = kierrokset / 30 Hz, harmonisilla rikas aaltomuoto
@@ -22,7 +27,7 @@ const ROAD_SURFACES = {
   mud: { tread: 0.14, treadLp: 110, swish0: 0.01, swish: 0.035, swishF: 380, swishQ: 1.5, swishType: 'bandpass' },
   sand: { tread: 0.07, treadLp: 130, swish0: 0.01, swish: 0.035, swishF: 1100, swishQ: 0.5, swishType: 'lowpass' },
   snow: { tread: 0.08, treadLp: 150, swish0: 0.008, swish: 0.03, swishF: 850, swishQ: 0.5, swishType: 'lowpass' },
-  rock: { tread: 0.12, treadLp: 220, swish0: 0.02, swish: 0.12, swishF: 1100, swishQ: 0.8, swishType: 'bandpass' },
+  rock: { tread: 0.12, treadLp: 220, swish0: 0.015, swish: 0.07, swishF: 750, swishQ: 0.8, swishType: 'bandpass' },
 };
 
 // Sytytyspulssit silmukaksi: 8 moottorisykliä, kukin 4 sytytystä (1-3-4-2).
@@ -133,7 +138,12 @@ class Sound {
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -16;
     comp.ratio.value = 4;
-    this.master.connect(comp).connect(ctx.destination);
+    // Yleinen ylätaajuuksien rajaus: ei kimeitä, korvia rasittavia ääniä
+    const tame = ctx.createBiquadFilter();
+    tame.type = 'lowpass';
+    tame.frequency.value = 6000;
+    tame.Q.value = 0.5;
+    this.master.connect(tame).connect(comp).connect(ctx.destination);
     // Erilliset kanavat: moottori ja tehosteet
     this.engineBus = ctx.createGain();
     this.engineBus.gain.value = this.volEngine ** 2;
@@ -217,8 +227,8 @@ class Sound {
     // Dieselnakutus: hillitty, keskitaajuinen
     const knockBp = ctx.createBiquadFilter();
     knockBp.type = 'bandpass';
-    knockBp.frequency.value = 2000;
-    knockBp.Q.value = 0.5;
+    knockBp.frequency.value = 1300;
+    knockBp.Q.value = 0.7;
     this.knockLevel = ctx.createGain();
     this.knockLevel.gain.value = 0;
     this.knockSrc.connect(knockBp).connect(this.knockLevel).connect(this.engineGain);
@@ -280,6 +290,65 @@ class Sound {
     wLfo.start();
 
     this.buildElectric(loop);
+    this.loadSamples();
+  }
+
+  // --- Nauhoitettu moottori ---
+  loadSamples() {
+    const ctx = this.ctx;
+    const get = (name) =>
+      fetch(`sounds/${name}.wav`)
+        .then((r) => {
+          if (!r.ok) throw new Error(r.status);
+          return r.arrayBuffer();
+        })
+        .then((b) => new Promise((res, rej) => ctx.decodeAudioData(b, res, rej)));
+    Promise.all([get('engine_low'), get('engine_high'), get('engine_start')])
+      .then(([low, high, start]) => {
+        // Sävynsäätö: alipäästö avautuu kaasulla ja kierroksilla
+        this.sTone = ctx.createBiquadFilter();
+        this.sTone.type = 'lowpass';
+        this.sTone.frequency.value = 900;
+        this.sTone.Q.value = 0.6;
+        this.sGain = ctx.createGain();
+        this.sGain.gain.value = 0;
+        this.sTone.connect(this.sGain).connect(this.engineBus);
+        const layer = (buf, offset) => {
+          const src = ctx.createBufferSource();
+          src.buffer = buf;
+          src.loop = true;
+          const g = ctx.createGain();
+          g.gain.value = 0;
+          src.connect(g).connect(this.sTone);
+          src.start(0, offset);
+          return { src, g };
+        };
+        this.sLow = layer(low, 0);
+        this.sHigh = layer(high, 1.3);
+        this.sStartBuf = start;
+        this.samplesReady = true;
+      })
+      .catch(() => {
+        this.samplesReady = false; // syntetisoitu diesel jää käyttöön
+      });
+  }
+
+  sampleEngine(t, r01, load, running) {
+    const V = this.voice;
+    // Kierrokset -> toistonopeus. Rajattu, ettei ääni muutu piipitykseksi.
+    const pv = 1 + (V.pitch - 1) * 0.7;
+    const rLow = Math.min(2.4, (0.8 + r01 * 1.15) * pv);
+    const rHigh = Math.min(1.8, (0.7 + r01 * 0.75) * pv);
+    this.sLow.src.playbackRate.setTargetAtTime(rLow, t, 0.04);
+    this.sHigh.src.playbackRate.setTargetAtTime(rHigh, t, 0.04);
+    // Matala kerros kantaa aina, kierroskerros tulee esiin kaasulla
+    this.sLow.g.gain.setTargetAtTime(running ? 0.75 - r01 * 0.25 + load * 0.15 : 0, t, 0.06);
+    this.sHigh.g.gain.setTargetAtTime(running ? r01 * (0.18 + load * 0.3) : 0, t, 0.08);
+    this.sTone.frequency.setTargetAtTime((650 + r01 * 900 + load * 700) * V.tone, t, 0.06);
+    const g = running && this.started ? 0.5 + load * 0.4 + r01 * 0.1 : 0;
+    this.sGain.gain.setTargetAtTime(g, t, running ? 0.06 : 0.35);
+    // Syntetisoitu moottori hiljaiseksi
+    this.engineGain.gain.setTargetAtTime(0, t, 0.05);
   }
 
   // --- Sähkömoottori ---
@@ -292,7 +361,7 @@ class Sound {
     // Pehmentävä alipäästö koko sähkömoottorin äänelle
     const eLp = ctx.createBiquadFilter();
     eLp.type = 'lowpass';
-    eLp.frequency.value = 1400;
+    eLp.frequency.value = 1000;
     eLp.Q.value = 0.5;
     this.eGain.connect(eLp).connect(this.engineBus);
     const osc = (type, gain) => {
@@ -345,6 +414,7 @@ class Sound {
     const dt = Math.min(0.1, Math.max(0, t - this.lastT));
     this.lastT = t;
     this.engineGain.gain.setTargetAtTime(0, t, 0.05);
+    if (this.sGain) this.sGain.gain.setTargetAtTime(0, t, 0.05);
     // Moottorin kierrokset seuraavat pyöriä suoraan (yksi välitys, 4L kertoo)
     const target = running ? Math.min(1.1, speed * (low ? 1.6 : 1)) : 0;
     this.eSpeed += (target - this.eSpeed) * Math.min(1, 8 * dt);
@@ -364,7 +434,7 @@ class Sound {
     const step = Math.min(4, Math.floor(v * 12));
     const fInv = v < 0.33 ? 900 * Math.pow(1.122, step) : 1400 + v * 300;
     this.eInv.frequency.setTargetAtTime(fInv, t, 0.02);
-    this.eInvGain.gain.setTargetAtTime(running ? spin * load * 0.0012 : 0, t, 0.05);
+    this.eInvGain.gain.setTargetAtTime(0, t, 0.05);
     this.eHiss.gain.setTargetAtTime(running ? 0.0004 + spin * load * 0.0012 : 0, t, 0.08);
     this.eRumble.gain.setTargetAtTime(Math.min(1, v * 1.5) * (0.12 + load * 0.1), t, 0.08);
     this.eRumbleF.frequency.setTargetAtTime(90 + v * 350, t, 0.1);
@@ -388,6 +458,18 @@ class Sound {
       this.thump(0.12, 400);
       this.beep(1800, 0.35, 'sine', 0.03, 0.12, 3600);
       this.beep(2400, 0.15, 'sine', 0.025, 0.5);
+      return;
+    }
+    if (this.samplesReady && this.sStartBuf) {
+      const s = this.ctx.createBufferSource();
+      s.buffer = this.sStartBuf;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 2200;
+      const g = this.ctx.createGain();
+      g.gain.value = 0.55;
+      s.connect(lp).connect(g).connect(this.engineBus);
+      s.start();
       return;
     }
     for (let i = 0; i < 6; i++) {
@@ -426,6 +508,10 @@ class Sound {
     const load = shifting ? 0.15 : throttle;
 
     const r01 = Math.max(0, (this.rpm - IDLE_RPM) / (MAX_RPM - IDLE_RPM));
+    if (this.samplesReady) {
+      this.sampleEngine(t, r01, load, running);
+      return;
+    }
     const V = this.voice;
     const rate = Math.max(0.05, (this.rpm / DIESEL_BASE_RPM) * V.pitch);
     this.exhSrc.playbackRate.setTargetAtTime(rate, t, 0.03);
@@ -433,7 +519,7 @@ class Sound {
     this.exhaust.frequency.setTargetAtTime((380 + r01 * 450 + load * 350) * V.tone, t, 0.05);
     this.exhGain.gain.setTargetAtTime(0.6 + load * 0.3, t, 0.05);
     // Diesel nakuttaa hieman tyhjäkäynnillä ja kuormassa matalilla kierroksilla
-    this.knockLevel.gain.setTargetAtTime(running ? (1.5 + load * 0.7) * (1 - r01 * 0.55) * V.knock : 0, t, 0.05);
+    this.knockLevel.gain.setTargetAtTime(running ? (0.6 + load * 0.3) * (1 - r01 * 0.55) * V.knock : 0, t, 0.05);
     this.intakeGain.gain.setTargetAtTime(running ? 0.03 + load * (0.08 + r01 * 0.15) : 0, t, 0.08);
     this.intakeFilter.frequency.setTargetAtTime(300 + r01 * 900, t, 0.1);
     const g = running && this.started ? 0.16 + load * 0.12 + r01 * 0.06 : 0;
