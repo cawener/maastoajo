@@ -227,8 +227,8 @@ class Sound {
     // Dieselnakutus: hillitty, keskitaajuinen
     const knockBp = ctx.createBiquadFilter();
     knockBp.type = 'bandpass';
-    knockBp.frequency.value = 1300;
-    knockBp.Q.value = 0.7;
+    knockBp.frequency.value = 1100;
+    knockBp.Q.value = 0.8;
     this.knockLevel = ctx.createGain();
     this.knockLevel.gain.value = 0;
     this.knockSrc.connect(knockBp).connect(this.knockLevel).connect(this.engineGain);
@@ -378,9 +378,9 @@ class Sound {
     this.sWobble += ((this.sWobbleTarget || 0) - this.sWobble) * 0.08;
     const shifting = this.shiftT > 0;
     // Kierrokset -> toistonopeus: matala tyhjäkäynti, selvä nousu kaasulla.
-    const base = 0.58 + r01 * 1.05 + load * 0.06 + this.sWobble;
-    const rLow = Math.min(2.2, base * pv);
-    const rHigh = Math.min(1.7, (0.5 + r01 * 0.95) * pv);
+    const base = 0.44 + r01 * 0.8 + load * 0.05 + this.sWobble;
+    const rLow = Math.min(1.8, base * pv);
+    const rHigh = Math.min(1.3, (0.42 + r01 * 0.7) * pv);
     this.sLow.src.playbackRate.setTargetAtTime(rLow, t, 0.04);
     this.sSub.src.playbackRate.setTargetAtTime(rLow * 0.5, t, 0.04);
     this.sHigh.src.playbackRate.setTargetAtTime(rHigh, t, 0.04);
@@ -388,16 +388,27 @@ class Sound {
     const on = running ? 1 : 0;
     this.sLow.g.gain.setTargetAtTime(on * (0.8 - r01 * 0.2 + load * 0.15), t, 0.06);
     this.sSub.g.gain.setTargetAtTime(on * (0.9 + load * 0.5) * (1 - r01 * 0.35), t, 0.06);
-    this.sHigh.g.gain.setTargetAtTime(on * r01 * (0.08 + load * 0.32), t, 0.08);
+    this.sHigh.g.gain.setTargetAtTime(on * r01 * (0.05 + load * 0.2), t, 0.08);
     // Kuorma: säröä ja avoimempi sävy. Kaasu pois: tukahtunut moottorijarru.
     this.sDirty.gain.setTargetAtTime(load * (0.25 + r01 * 0.25), t, 0.08);
     this.sClean.gain.setTargetAtTime(1 - load * 0.3, t, 0.08);
-    const cut = shifting ? 420 : 450 + r01 * 650 + load * (550 + r01 * 500);
+    const cut = shifting ? 340 : 380 + r01 * 500 + load * (420 + r01 * 380);
     this.sTone.frequency.setTargetAtTime(cut * V.tone, t, shifting ? 0.02 : 0.07);
-    const g = running && this.started ? (shifting ? 0.2 : 0.28 + load * 0.2 + r01 * 0.05) : 0;
+    const g = running && this.started ? (shifting ? 0.17 : 0.24 + load * 0.15 + r01 * 0.04) : 0;
     this.sGain.gain.setTargetAtTime(g, t, running ? (shifting ? 0.02 : 0.07) : 0.35);
-    // Syntetisoitu moottori hiljaiseksi
-    this.engineGain.gain.setTargetAtTime(0, t, 0.05);
+    // Dieselin luonne nauhoituksen alle: sytytystahdin jyske ja nakutus
+    // oikealla tahdilla (4-sylinterinen: kierrokset / 30 sytytystä sekunnissa).
+    const rate = Math.max(0.05, (this.rpm / DIESEL_BASE_RPM) * V.pitch * 0.92);
+    this.exhSrc.playbackRate.setTargetAtTime(rate, t, 0.03);
+    this.knockSrc.playbackRate.setTargetAtTime(rate, t, 0.03);
+    this.exhaust.frequency.setTargetAtTime((240 + r01 * 260 + load * 200) * V.tone, t, 0.05);
+    this.exhGain.gain.setTargetAtTime(0.55 + load * 0.35, t, 0.05);
+    // Nakutus kuuluu tyhjäkäynnillä ja matalilla kierroksilla kuormassa
+    this.knockLevel.gain.setTargetAtTime(on * (0.55 + load * 0.45) * (1 - r01 * 0.6) * V.knock, t, 0.05);
+    this.intakeGain.gain.setTargetAtTime(on * (0.015 + load * r01 * 0.06), t, 0.08);
+    this.intakeFilter.frequency.setTargetAtTime(250 + r01 * 450, t, 0.1);
+    const sg = running && this.started ? (shifting ? 0.09 : 0.12 + load * 0.08) : 0;
+    this.engineGain.gain.setTargetAtTime(sg, t, running ? 0.06 : 0.35);
   }
 
   // --- Sähkömoottori ---
