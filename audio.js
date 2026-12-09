@@ -308,23 +308,56 @@ class Sound {
         // Sävynsäätö: alipäästö avautuu kaasulla ja kierroksilla
         this.sTone = ctx.createBiquadFilter();
         this.sTone.type = 'lowpass';
-        this.sTone.frequency.value = 900;
-        this.sTone.Q.value = 0.6;
+        this.sTone.frequency.value = 700;
+        this.sTone.Q.value = 0.9;
+        // Korin ja pakoputken matala resonanssi tuo möreyttä
+        const boom = ctx.createBiquadFilter();
+        boom.type = 'peaking';
+        boom.frequency.value = 95;
+        boom.Q.value = 0.9;
+        boom.gain.value = 7;
         this.sGain = ctx.createGain();
         this.sGain.gain.value = 0;
-        this.sTone.connect(this.sGain).connect(this.engineBus);
-        const layer = (buf, offset) => {
+        this.sTone.connect(boom).connect(this.sGain).connect(this.engineBus);
+        // Kaksi rinnakkaista tietä: puhdas ja säröytetty (karhea murina kuormassa)
+        this.sMix = ctx.createGain();
+        this.sClean = ctx.createGain();
+        this.sDirty = ctx.createGain();
+        this.sDirty.gain.value = 0;
+        const shaper = ctx.createWaveShaper();
+        const curve = new Float32Array(2048);
+        for (let i = 0; i < 2048; i++) {
+          const x = (i / 2047) * 2 - 1;
+          // epäsymmetrinen saturaatio: parilliset harmoniset = "rouhea"
+          curve[i] = Math.tanh(3.2 * x + 0.35 * x * x) / Math.tanh(3.2);
+        }
+        shaper.curve = curve;
+        shaper.oversample = '2x';
+        const preDirty = ctx.createGain();
+        preDirty.gain.value = 1.6;
+        this.sMix.connect(this.sClean).connect(this.sTone);
+        this.sMix.connect(preDirty).connect(shaper).connect(this.sDirty).connect(this.sTone);
+        const layer = (buf, offset, dest) => {
           const src = ctx.createBufferSource();
           src.buffer = buf;
           src.loop = true;
           const g = ctx.createGain();
           g.gain.value = 0;
-          src.connect(g).connect(this.sTone);
+          src.connect(g).connect(dest || this.sMix);
           src.start(0, offset);
           return { src, g };
         };
         this.sLow = layer(low, 0);
         this.sHigh = layer(high, 1.3);
+        // Oktaavia alempi jyrinä: sama nauhoitus puolella nopeudella, vain bassot
+        const subLp = ctx.createBiquadFilter();
+        subLp.type = 'lowpass';
+        subLp.frequency.value = 170;
+        subLp.Q.value = 0.7;
+        subLp.connect(this.sGain);
+        this.sSub = layer(low, 2.1, subLp);
+        this.sWobble = 0;
+        this.sWobbleT = 0;
         this.sStartBuf = start;
         this.samplesReady = true;
       })
@@ -335,18 +368,34 @@ class Sound {
 
   sampleEngine(t, r01, load, running) {
     const V = this.voice;
-    // Kierrokset -> toistonopeus. Rajattu, ettei ääni muutu piipitykseksi.
     const pv = 1 + (V.pitch - 1) * 0.7;
-    const rLow = Math.min(2.4, (0.8 + r01 * 1.15) * pv);
-    const rHigh = Math.min(1.8, (0.7 + r01 * 0.75) * pv);
+    // Tyhjäkäynnin epätasaisuus: kierrokset huojuvat hieman, satunnaisesti
+    this.sWobbleT -= 0.016;
+    if (this.sWobbleT <= 0) {
+      this.sWobbleT = 0.15 + Math.random() * 0.35;
+      this.sWobbleTarget = (Math.random() - 0.5) * (0.07 - r01 * 0.05);
+    }
+    this.sWobble += ((this.sWobbleTarget || 0) - this.sWobble) * 0.08;
+    const shifting = this.shiftT > 0;
+    // Kierrokset -> toistonopeus: matala tyhjäkäynti, selvä nousu kaasulla.
+    const base = 0.58 + r01 * 1.05 + load * 0.06 + this.sWobble;
+    const rLow = Math.min(2.2, base * pv);
+    const rHigh = Math.min(1.7, (0.5 + r01 * 0.95) * pv);
     this.sLow.src.playbackRate.setTargetAtTime(rLow, t, 0.04);
+    this.sSub.src.playbackRate.setTargetAtTime(rLow * 0.5, t, 0.04);
     this.sHigh.src.playbackRate.setTargetAtTime(rHigh, t, 0.04);
-    // Matala kerros kantaa aina, kierroskerros tulee esiin kaasulla
-    this.sLow.g.gain.setTargetAtTime(running ? 0.75 - r01 * 0.25 + load * 0.15 : 0, t, 0.06);
-    this.sHigh.g.gain.setTargetAtTime(running ? r01 * (0.18 + load * 0.3) : 0, t, 0.08);
-    this.sTone.frequency.setTargetAtTime((650 + r01 * 900 + load * 700) * V.tone, t, 0.06);
-    const g = running && this.started ? 0.5 + load * 0.4 + r01 * 0.1 : 0;
-    this.sGain.gain.setTargetAtTime(g, t, running ? 0.06 : 0.35);
+    // Matala kerros kantaa aina, kierroskerros tulee esiin kaasulla ja kierroksilla
+    const on = running ? 1 : 0;
+    this.sLow.g.gain.setTargetAtTime(on * (0.8 - r01 * 0.2 + load * 0.15), t, 0.06);
+    this.sSub.g.gain.setTargetAtTime(on * (0.9 + load * 0.5) * (1 - r01 * 0.35), t, 0.06);
+    this.sHigh.g.gain.setTargetAtTime(on * r01 * (0.08 + load * 0.32), t, 0.08);
+    // Kuorma: säröä ja avoimempi sävy. Kaasu pois: tukahtunut moottorijarru.
+    this.sDirty.gain.setTargetAtTime(load * (0.25 + r01 * 0.25), t, 0.08);
+    this.sClean.gain.setTargetAtTime(1 - load * 0.3, t, 0.08);
+    const cut = shifting ? 420 : 450 + r01 * 650 + load * (550 + r01 * 500);
+    this.sTone.frequency.setTargetAtTime(cut * V.tone, t, shifting ? 0.02 : 0.07);
+    const g = running && this.started ? (shifting ? 0.2 : 0.28 + load * 0.2 + r01 * 0.05) : 0;
+    this.sGain.gain.setTargetAtTime(g, t, running ? (shifting ? 0.02 : 0.07) : 0.35);
     // Syntetisoitu moottori hiljaiseksi
     this.engineGain.gain.setTargetAtTime(0, t, 0.05);
   }
