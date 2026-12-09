@@ -1805,7 +1805,8 @@ function loadGhost() {
   if (save.ghostOn === false) return;
   try {
     const g = JSON.parse(localStorage.getItem(ghostKey()) || 'null');
-    if (!g || !Array.isArray(g.p) || g.p.length < 14) return;
+    // v2: [x, korkeus maasta] -parit (vanhat haamut sidottuja vanhaan maastoon)
+    if (!g || g.v !== 2 || !Array.isArray(g.p) || g.p.length < 4) return;
     const model = CAR_MODELS[g.car] ? g.car : 'bj40';
     const cfg = buildVehicleConfig(save.upgrades, g.color || save.color, model);
     // Oma piirto-olio erillisessä maailmassa: ei törmää mihinkään.
@@ -1816,19 +1817,36 @@ function loadGhost() {
   }
 }
 
+// Auton asento maanpinnalla kohdassa x (pyörät maassa), annetulla mallilla.
+// Jokainen ajo arpoo uuden maaston, joten haamu tallentaa vain etenemisen ja
+// korkeuden maanpinnasta ja piirretään aina nykyisen maaston päälle.
+function groundPose(cfg, x) {
+  const t = game.terrain;
+  const r = cfg.wheelRadius;
+  const rx = x + cfg.rearWheelX;
+  const fx = x + cfg.frontWheelX;
+  const ry = t.heightAt(rx) + r;
+  const fy = t.heightAt(fx) + r;
+  const a = Math.atan2(fy - ry, fx - rx);
+  const u = (cfg.rearWheelX + cfg.frontWheelX) / 2;
+  const v = cfg.wheelY;
+  const mx = (rx + fx) / 2;
+  const my = (ry + fy) / 2;
+  const cos = Math.cos(a);
+  const sin = Math.sin(a);
+  return { x: mx - (u * cos - v * sin), y: my - (u * sin + v * cos), a, w: [{ x: rx, y: ry }, { x: fx, y: fy }] };
+}
+
 function recordGhost() {
   if (game.runSteps++ % GHOST_EVERY) return;
-  if (game.ghostRec.length > 7 * 6000) return;
-  const c = game.car;
-  const p = c.chassis.getPosition();
-  const w0 = c.wheels[0].getPosition();
-  const w1 = c.wheels[1].getPosition();
-  const r = (v) => Math.round(v * 100) / 100;
-  game.ghostRec.push(r(p.x), r(p.y), Math.round(c.chassis.getAngle() * 1000) / 1000, r(w0.x), r(w0.y), r(w1.x), r(w1.y));
+  if (game.ghostRec.length > 2 * 6000) return;
+  const p = game.car.chassis.getPosition();
+  const lift = Math.max(-0.5, Math.min(12, p.y - groundPose(game.cfg, p.x).y));
+  game.ghostRec.push(Math.round(p.x * 100) / 100, Math.round(lift * 100) / 100);
 }
 
 function saveGhost() {
-  if (game.ghostRec.length < 7 * 20) return;
+  if (game.ghostRec.length < 2 * 20) return;
   try {
     if (game.daily) {
       // Vain tämän päivän haamu säilytetään
@@ -1837,7 +1855,7 @@ function saveGhost() {
         if (k && k.startsWith('maastoajo.ghost.daily.')) localStorage.removeItem(k);
       }
     }
-    localStorage.setItem(ghostKey(), JSON.stringify({ car: save.car, color: save.color, d: game.distance, p: game.ghostRec }));
+    localStorage.setItem(ghostKey(), JSON.stringify({ v: 2, car: save.car, color: save.color, d: game.distance, p: game.ghostRec }));
   } catch (e) {
     /* tila täynnä: haamu jää tallentamatta */
   }
@@ -1855,21 +1873,27 @@ function drawGhost() {
   const g = game.ghost;
   const gc = game.ghostCar;
   if (!g || !gc || game.state === 'menu') return;
-  const n = g.p.length / 7;
+  const n = g.p.length / 2;
   const f = Math.min(n - 1, (game.runSteps - 1 + game.alpha) / GHOST_EVERY);
   const i = Math.max(0, Math.min(n - 2, Math.floor(f)));
   const u = Math.max(0, Math.min(1, f - i));
   const P = g.p;
-  const L = (k) => P[i * 7 + k] + (P[(i + 1) * 7 + k] - P[i * 7 + k]) * u;
-  const c = { x: L(0), y: L(1), a: L(2) };
+  const L = (k) => P[i * 2 + k] + (P[(i + 1) * 2 + k] - P[i * 2 + k]) * u;
+  const gx = L(0);
   // Ei piirretä, jos haamu on kaukana näkymän ulkopuolella
-  if (Math.abs(c.x - game.camX) > 40) return;
+  if (Math.abs(gx - game.camX) > 40) return;
+  const lift = L(1);
+  const pose = groundPose(gc.cfg, gx);
+  // Ilmassa haamu nousee suoraan ylös; maassa se seuraa pintaa
+  const c = { x: pose.x, y: pose.y + lift, a: pose.a };
+  const wl = Math.max(0, lift);
+  const wheels = pose.w.map((w) => ({ x: w.x, y: w.y + wl }));
   const done = f >= n - 1;
   ctx.save();
   ctx.globalAlpha = done ? 0.18 : 0.34;
   gc.dirt = 0;
   gc.lightsOn = game.car.lightsOn;
-  gc.drawAt(ctx, c, [{ x: L(3), y: L(4) }, { x: L(5), y: L(6) }]);
+  gc.drawAt(ctx, c, wheels);
   ctx.restore();
   // Nimilappu
   ctx.save();
