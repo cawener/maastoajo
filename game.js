@@ -8,7 +8,52 @@ const LEVEL_SURFACE = { maaseutu: 'grass', suo: 'mud', hiekkakuoppa: 'sand', tun
 const UPSIDE_DOWN_LIMIT = 1.5; // sekuntia katollaan ennen game overia
 
 const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
+let ctx = canvas.getContext('2d');
+const worldCtx = ctx;
+// WebGL-jälkikäsittely (post.js): maailma -> GL-kangas, käyttöliittymä omalle kankaalleen.
+let post = null;
+let hudCanvas = null;
+let hudCtx = null;
+let DPR = 1;
+let postOn = localStorage.getItem('maastoajo.gl') !== '0';
+function initPost() {
+  if (typeof PostFX === 'undefined') return;
+  post = PostFX.create(canvas);
+  if (!post) return;
+  hudCanvas = document.createElement('canvas');
+  hudCanvas.id = 'hud';
+  for (const c of [post.canvas, hudCanvas]) {
+    c.style.position = 'fixed';
+    c.style.left = '0';
+    c.style.top = '0';
+    c.style.pointerEvents = 'none';
+  }
+  canvas.after(post.canvas, hudCanvas);
+  hudCtx = hudCanvas.getContext('2d');
+  applyPostMode();
+}
+function applyPostMode() {
+  if (!post) return;
+  const on = postOn;
+  canvas.style.visibility = on ? 'hidden' : 'visible';
+  post.canvas.style.display = on ? 'block' : 'none';
+  hudCanvas.style.display = on ? 'block' : 'none';
+}
+function postParams() {
+  const { night, sun } = dayPhase();
+  const nk = night / 0.58;
+  const ev = Math.max(0, Math.min(1, (sun - 0.3) / 0.5)) * (1 - nk);
+  const tint = [1 + 0.1 * ev - 0.12 * nk, 1 - 0.03 * ev - 0.05 * nk, 1 - 0.14 * ev + 0.14 * nk];
+  return {
+    bloom: 0.2 + nk * 0.7 + ev * 0.25,
+    threshold: 0.9 - nk * 0.4 - ev * 0.08,
+    tint,
+    tintK: 1,
+    sat: 1.08 - nk * 0.18,
+    contrast: 1.04,
+    vignette: 0.2 + nk * 0.18,
+  };
+}
 const overlay = document.getElementById('overlay');
 const panel = document.getElementById('panel');
 
@@ -94,6 +139,15 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'KeyT':
       honk();
+      break;
+    case 'KeyB':
+      // Grafiikan jälkikäsittely (WebGL) päälle/pois
+      if (post) {
+        postOn = !postOn;
+        localStorage.setItem('maastoajo.gl', postOn ? '1' : '0');
+        applyPostMode();
+        showToast(postOn ? 'WebGL-tehosteet päällä' : 'WebGL-tehosteet pois', 1.5);
+      }
       break;
     case 'KeyG':
       toggleGhost();
@@ -670,6 +724,7 @@ const HELP_ROWS = [
   ['R', 'Uusi yritys (tauolla tai ajon jälkeen)'],
   ['T / 📯', 'Äänitorvi – jokaisella autolla oma'],
   ['G', 'Haamuauto (oma ennätysajo) näkyviin/piiloon'],
+  ['B', 'WebGL-tehosteet (hehku, värisävyt) päälle/pois'],
 ];
 const HELP_TIPS = [
   'Kerää polttoainekanistereita, muuten matka loppuu.',
@@ -1289,6 +1344,15 @@ function resize() {
   canvas.style.width = W + 'px';
   canvas.style.height = H + 'px';
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  DPR = dpr;
+  if (post) {
+    post.resize(canvas.width, canvas.height, W, H);
+    hudCanvas.width = canvas.width;
+    hudCanvas.height = canvas.height;
+    hudCanvas.style.width = W + 'px';
+    hudCanvas.style.height = H + 'px';
+    hudCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
   // Näytetään n. 13 m pystysuunnassa, mutta myös kapealla ruudulla riittävästi eteenpäin.
   basePpm = Math.max(16, Math.min(70, Math.min(H / 13, W / 22)));
   ppm = basePpm * game.zoom;
@@ -1390,8 +1454,17 @@ function render() {
 
   drawFloaters();
   ctx.restore();
+  if (post && postOn) {
+    post.render(postParams());
+    ctx = hudCtx;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, hudCanvas.width, hudCanvas.height);
+    ctx.restore();
+  }
   drawSplats();
   if (game.state !== 'menu') drawHud();
+  ctx = worldCtx;
 }
 
 // ---------- Vuorokaudenaika ----------
@@ -2809,6 +2882,7 @@ function frame(t) {
 }
 
 function boot() {
+  initPost();
   resize();
   if (typeof planck === 'undefined') {
     panel.innerHTML =
