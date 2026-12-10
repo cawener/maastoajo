@@ -565,14 +565,14 @@ class Vehicle {
     else this.drawUnderbody(ctx, local);
     ctx.restore();
 
-    wheels.forEach((w) => this.drawWheel(ctx, w));
-
-    // Jousitus pyörien päällä: näkyy selvästi, miten pyörä on kiinni korissa.
+    // Jousitus renkaan takana: näkyy korin ja renkaan välissä.
     ctx.save();
     ctx.translate(c.x, c.y);
     ctx.rotate(c.a);
     this.drawSuspension(ctx, local);
     ctx.restore();
+
+    wheels.forEach((w) => this.drawWheel(ctx, w));
 
     ctx.save();
     ctx.translate(c.x, c.y);
