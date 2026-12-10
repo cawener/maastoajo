@@ -279,6 +279,8 @@ function buildWorld(levelId, fixedSeed) {
   game.stage = 0;
   game.tracks = [];
   game.trackSet = new Set();
+  game.trackWet = new Map();
+  game.ripples = [];
   game.airStartX = 0;
   game.airDist = 0;
   game.wheelieStartX = null;
@@ -1005,7 +1007,8 @@ function recordTracks(car) {
   const set = game.trackSet;
   for (const w of car.wheels) {
     const p = w.getPosition();
-    if (t.isRocky(p.x)) continue;
+    const wet = car.wet || 0;
+    if (t.isRocky(p.x) && wet < 0.05) continue;
     const gy = t.heightAt(p.x);
     if (p.y - r - gy > 0.06) continue;
     // Kosketusalue n. 0,3 m: painetaan kaikki sen nappulat
@@ -1016,10 +1019,14 @@ function recordTracks(car) {
         set.add(k);
         game.tracks.push(k);
       }
+      if (wet > 0.05 && wet > (game.trackWet.get(k) || 0)) game.trackWet.set(k, wet);
     }
   }
   if (game.tracks.length > 1500) {
-    for (const k of game.tracks.splice(0, game.tracks.length - 1500)) set.delete(k);
+    for (const k of game.tracks.splice(0, game.tracks.length - 1500)) {
+      set.delete(k);
+      game.trackWet.delete(k);
+    }
   }
 }
 
@@ -1028,9 +1035,20 @@ function drawTracks(xMin, xMax) {
   const snow = LEVEL_SURFACE[game.levelId] === 'snow';
   const dark = snow ? 'rgba(110,125,150,0.45)' : 'rgba(35,22,8,0.42)';
   const light = snow ? 'rgba(255,255,255,0.5)' : 'rgba(255,240,210,0.12)';
+  // Märät jäljet: tumma, kiiltävä läikkä (vesi/muta renkaista), myös kalliolla
+  for (const [k, wet] of game.trackWet) {
+    const x = k * LUG_STEP;
+    if (x < xMin || x > xMax) continue;
+    const y = t.heightAt(x);
+    ctx.fillStyle = snow ? `rgba(120,140,170,${0.35 * wet})` : `rgba(25,16,8,${0.5 * wet})`;
+    ctx.fillRect(x - 0.055, y - 0.06, 0.11, 0.08);
+    ctx.fillStyle = `rgba(255,255,255,${0.28 * wet})`;
+    ctx.fillRect(x - 0.05, y + 0.004, 0.1, 0.012);
+  }
   for (const k of game.tracks) {
     const x = k * LUG_STEP;
     if (x < xMin || x > xMax) continue;
+    if (t.isRocky(x)) continue;
     // Vuorottelevat nappulat: syvä ja matala, vino reuna (V-kuvio)
     const deep = k % 2 === 0;
     const w = deep ? 0.065 : 0.045;
@@ -1067,19 +1085,40 @@ function emitDust(car, inp) {
         vx: back.x * (1.5 + Math.random()) + v.x * 0.5,
         vy: back.y * 1.5 + 0.4 + Math.random() * 0.4,
         t: 0,
-        life: inp.gas ? 0.9 + Math.random() * 0.5 : 0.6,
-        size: 0.06 + Math.random() * 0.05,
-        color: inp.gas ? '#3a3a3a' : '#8a8a8a',
+        life: inp.gas ? 1.3 + Math.random() * 0.8 : 0.9,
+        size: 0.09 + Math.random() * 0.06,
+        color: inp.gas ? (Math.random() < 0.5 ? '#2e2e2e' : '#454545') : '#9a9a9a',
         smoke: true,
+        soft: true,
+        grow: 3.5,
+        alpha: inp.gas ? 0.65 : 0.4,
       });
     }
   }
   const C = t.level.colors;
   const v = car.chassis.getLinearVelocity();
   const r = car.cfg.wheelRadius;
+  const surfKind = LEVEL_SURFACE[game.levelId];
+  car.wet = Math.max(0, (car.wet || 0) - DT / 9);
   for (const w of car.wheels) {
     const p = w.getPosition();
     const gy = t.heightAt(p.x);
+    // Märkä rengas tiputtaa vettä/mutaa
+    if (car.wet > 0.15 && Math.random() < car.wet * 0.25 && game.particles.length < 220) {
+      game.particles.push({
+        x: p.x + (Math.random() - 0.5) * r, y: p.y - r * 0.6, vx: v.x * 0.6, vy: -0.5, t: 0,
+        life: 0.5, size: 0.025, color: car.wetColor || '#8fb6d0', drop: true,
+      });
+    }
+    const pit0 = t.pitAt(p.x);
+    if (pit0 && p.y - r < t.pitSurface(pit0, p.x) + 0.05) {
+      car.wet = 1;
+      car.wetColor = pit0.kind === 'water' ? '#a9cde6' : PIT_LOOK[pit0.kind].splash;
+      if (pit0.kind === 'water') {
+        waterFx(car, w, pit0, v, r);
+        continue;
+      }
+    }
     if (p.y - r - gy > 0.15) continue; // ilmassa
     const surf = -w.getAngularVelocity() * r; // kehänopeus eteenpäin
     const slip = Math.abs(surf - v.x);
@@ -1107,23 +1146,107 @@ function emitDust(car, inp) {
       }
       continue;
     }
+    if (surfKind === 'snow' && !rocky) {
+      // Lumipöly: kevyt, leijuva puuteripilvi + muutama paakku
+      game.particles.push({
+        x: p.x + dir * r * 0.5, y: gy + 0.12,
+        vx: dir * (0.8 + Math.random() * 2.5) + v.x * 0.4, vy: 0.8 + Math.random() * 2.2, t: 0,
+        life: 1.1 + Math.random() * 0.9, size: 0.14 + Math.random() * 0.18, color: '#ffffff',
+        soft: true, grow: 2.2, alpha: 0.75, floaty: true,
+      });
+      if (Math.random() < 0.35) {
+        game.particles.push({
+          x: p.x + dir * r * 0.6, y: gy + 0.08, vx: dir * (1 + Math.random() * 2.5) + v.x * 0.3,
+          vy: 1 + Math.random() * 2, t: 0, life: 0.6, size: 0.04 + Math.random() * 0.04, color: '#eef3f8', heavy: true,
+        });
+      }
+      continue;
+    }
+    // Pöly (pehmeä pilvi) ja kokkareet/sora (painavat)
     game.particles.push({
       x: p.x + dir * r * 0.6,
-      y: gy + 0.08,
-      vx: dir * (1 + Math.random() * 2.5) + v.x * 0.3,
-      vy: 0.8 + Math.random() * 1.8,
+      y: gy + 0.1,
+      vx: dir * (0.8 + Math.random() * 2) + v.x * 0.35,
+      vy: 0.5 + Math.random() * 1.4,
       t: 0,
-      life: 0.6 + Math.random() * 0.6,
-      size: 0.08 + Math.random() * 0.14,
+      life: 0.8 + Math.random() * 0.7,
+      size: 0.12 + Math.random() * 0.16,
       color: rocky ? C.rockLight : C.dust || C.dirtTop,
+      soft: true,
+      grow: 1.8,
+      alpha: surfKind === 'sand' ? 0.7 : 0.5,
+      floaty: true,
     });
+    if (Math.random() < (surfKind === 'sand' ? 0.3 : 0.55)) {
+      game.particles.push({
+        x: p.x + dir * r * 0.6, y: gy + 0.08,
+        vx: dir * (1.2 + Math.random() * 3) + v.x * 0.3, vy: 1 + Math.random() * 2.5, t: 0,
+        life: 0.6 + Math.random() * 0.4, size: 0.025 + Math.random() * 0.04,
+        color: rocky ? C.rockDark : C.dirtTop, heavy: true,
+      });
+    }
   }
+}
+
+// Kahlaamo: roiskeviuhka renkaista, keula-aallon suihku ja väreet pinnalla.
+function waterFx(car, w, pit, v, r) {
+  const t = game.terrain;
+  const p = w.getPosition();
+  const sy = t.pitSurface(pit, p.x);
+  const speed = Math.abs(v.x);
+  const spin = Math.abs(w.getAngularVelocity() * r);
+  const rate = Math.min(1, (speed + spin * 0.5) / 5);
+  if (game.particles.length < 230) {
+    const n = Math.random() < rate ? 1 + Math.floor(rate * 3) : 0;
+    const dir = v.x >= 0 ? -1 : 1;
+    for (let i = 0; i < n; i++) {
+      game.particles.push({
+        x: p.x + dir * r * (0.2 + Math.random() * 0.6), y: sy + 0.03,
+        vx: dir * (0.5 + Math.random() * 2.5) + v.x * 0.5, vy: 1.5 + Math.random() * 3 * rate, t: 0,
+        life: 0.5 + Math.random() * 0.4, size: 0.02 + Math.random() * 0.03, color: '#d9eefa', drop: true, heavy: true,
+      });
+    }
+    // Keulasuihku vauhdissa
+    if (speed > 3 && Math.random() < rate * 0.5) {
+      game.particles.push({
+        x: p.x + Math.sign(v.x) * r, y: sy + 0.05, vx: v.x * 0.8, vy: 0.6 + Math.random(), t: 0,
+        life: 0.7, size: 0.12 + Math.random() * 0.1, color: '#eaf6fd', soft: true, grow: 2, alpha: 0.55,
+      });
+    }
+  }
+  if (!w.rippleT || game.time - w.rippleT > 0.35 - Math.min(0.2, speed * 0.03)) {
+    w.rippleT = game.time;
+    game.ripples.push({ x: p.x, pit, t: 0 });
+    if (game.ripples.length > 30) game.ripples.shift();
+  }
+}
+
+function drawRipples(xMin, xMax) {
+  const t = game.terrain;
+  ctx.lineWidth = 0.025;
+  for (const rp of game.ripples) {
+    rp.t += 1 / 60;
+    if (rp.t > 1.6 || rp.x < xMin - 3 || rp.x > xMax + 3) continue;
+    const k = rp.t / 1.6;
+    const rad = 0.2 + k * 1.6;
+    ctx.strokeStyle = `rgba(255,255,255,${0.5 * (1 - k)})`;
+    for (const sx of [-1, 1]) {
+      const x = rp.x + sx * rad;
+      if (x < rp.pit.start || x > rp.pit.end) continue;
+      const y = t.pitSurface(rp.pit, x);
+      ctx.beginPath();
+      ctx.moveTo(x - 0.15, y + 0.01);
+      ctx.quadraticCurveTo(x, y + 0.05, x + 0.15, y + 0.01);
+      ctx.stroke();
+    }
+  }
+  game.ripples = game.ripples.filter((rp) => rp.t <= 1.6);
 }
 
 function updateParticles(dt) {
   for (const q of game.particles) {
     q.t += dt;
-    q.vy -= (q.smoke ? -0.6 : q.heavy ? 9 : 6) * dt;
+    q.vy -= (q.smoke ? -0.6 : q.heavy ? 9 : q.floaty ? 1.2 : 6) * dt;
     q.vx *= 1 - 1.5 * dt;
     q.x += q.vx * dt;
     q.y += q.vy * dt;
@@ -1131,13 +1254,26 @@ function updateParticles(dt) {
   game.particles = game.particles.filter((q) => q.t < q.life);
 }
 
+// Hiukkaset valmiista kuvista (pehmeä pilvi tai kokkare); pisarat viiruina nopeuden suuntaan.
 function drawParticles() {
+  ctx.lineCap = 'round';
   for (const q of game.particles) {
-    ctx.globalAlpha = Math.max(0, 0.75 * (1 - q.t / q.life));
-    ctx.fillStyle = q.color;
-    ctx.beginPath();
-    ctx.arc(q.x, q.y, q.size * (1 + q.t * (q.smoke ? 4 : 1)), 0, Math.PI * 2);
-    ctx.fill();
+    const life = q.t / q.life;
+    if (q.drop) {
+      ctx.globalAlpha = Math.max(0, 0.85 * (1 - life));
+      ctx.strokeStyle = q.color;
+      ctx.lineWidth = q.size;
+      ctx.beginPath();
+      ctx.moveTo(q.x, q.y);
+      ctx.lineTo(q.x - q.vx * 0.03, q.y - q.vy * 0.03);
+      ctx.stroke();
+      continue;
+    }
+    const a = (q.alpha || 0.75) * (1 - life);
+    if (a <= 0) continue;
+    ctx.globalAlpha = q.soft ? a * Math.min(1, q.t * 12) : a;
+    const s = q.size * (1 + q.t * (q.grow || (q.smoke ? 4 : 1))) * (q.soft ? 1.6 : 1.1);
+    ctx.drawImage(particleSprite(q.color, !!q.soft), q.x - s, q.y - s, s * 2, s * 2);
   }
   ctx.globalAlpha = 1;
 }
@@ -1246,6 +1382,7 @@ function render() {
   drawCarShadow(car);
   car.draw(ctx, game.alpha);
   terrain.drawPits(ctx, xMin, xMax, game.time);
+  drawRipples(xMin, xMax);
   ctx.restore();
 
   drawTimeOfDay(car);

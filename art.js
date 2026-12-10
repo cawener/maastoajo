@@ -520,3 +520,49 @@ function drawGroundShadow(ctx, terrain, x, width, thick, alpha) {
   ctx.drawImage(shadowBlob(), -width / 2, -thick / 2, width, thick);
   ctx.restore();
 }
+
+// ---------- Hiukkaset ----------
+// Valmiiksi piirretyt hiukkaskuvat värin mukaan (WebGL: yksi atlas, instansoidut quadit).
+const PARTICLE_SPRITES = new Map();
+function particleSprite(color, soft) {
+  const key = color + (soft ? 's' : 'h');
+  let c = PARTICLE_SPRITES.get(key);
+  if (!c) {
+    c = makeCanvas(32, 32);
+    const g = c.getContext('2d');
+    if (soft) {
+      // Pehmeä pöly/savu/lumipuuteri: reunat häipyvät
+      const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+      gr.addColorStop(0, color);
+      gr.addColorStop(0.5, color);
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr;
+      g.globalAlpha = 1;
+      // radialGradientin väri + läpinäkyvyys: piirretään väri ja leikataan alfalla
+      g.fillRect(0, 0, 32, 32);
+      g.globalCompositeOperation = 'destination-in';
+      const a = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+      a.addColorStop(0, 'rgba(0,0,0,0.9)');
+      a.addColorStop(0.55, 'rgba(0,0,0,0.45)');
+      a.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = a;
+      g.fillRect(0, 0, 32, 32);
+    } else {
+      // Kokkare: täysi pallo, varjopuoli alhaalla
+      g.fillStyle = color;
+      g.beginPath();
+      g.arc(16, 16, 14, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = 'rgba(0,0,0,0.25)';
+      g.beginPath();
+      g.arc(17, 19, 11, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = color;
+      g.beginPath();
+      g.arc(15, 14, 10, 0, Math.PI * 2);
+      g.fill();
+    }
+    PARTICLE_SPRITES.set(key, c);
+  }
+  return c;
+}

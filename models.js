@@ -161,6 +161,15 @@ function mHeadlight(ctx, car, x0, y0, x1, y1) {
 function drawUnderGeneric(ctx, car, wl) {
   const cfg = car.cfg;
   const M = cfg.model;
+  // Korotus: runko laskeutuu korin alle ja kori nojaa korotuspalojen varaan,
+  // jotta isoilla renkailla pyörät eivät näytä irrallisilta.
+  const drop = Math.max(0, (cfg.rideHeight || 0) * 0.8);
+  const sill = M.dirt ? M.dirt[2] : -10;
+  ctx.save();
+  // Pyöränkotelon sisus vain korin sisällä (ei korin alareunan alapuolella)
+  ctx.beginPath();
+  ctx.rect(-10, sill, 20, 20);
+  ctx.clip();
   ctx.fillStyle = '#121212';
   for (const a of M.arches) {
     ctx.beginPath();
@@ -172,7 +181,13 @@ function drawUnderGeneric(ctx, car, wl) {
     }
     ctx.fill();
   }
-  const [fx0, fx1, fy0, fy1] = M.frame;
+  ctx.restore();
+  const [fx0, fx1, fy0r, fy1r] = M.frame;
+  const fy0 = fy0r - drop;
+  const fy1 = fy1r - drop;
+  if (drop > 0.03) {
+    for (const x of [fx0 + 0.35, (fx0 + fx1) / 2, fx1 - 0.35]) mBox(ctx, x - 0.07, fy1, x + 0.07, Math.max(fy1, sill + 0.03), '#2a2a2a');
+  }
   mBox(ctx, fx0, fy0, fx1, fy1, '#1e1e1e');
   const axles = [cfg.rearWheelX, cfg.frontWheelX];
   wl.forEach((w, i) => {
