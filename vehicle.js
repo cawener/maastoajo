@@ -324,6 +324,7 @@ class Vehicle {
     const cfg = this.cfg;
     const r = cfg.wheelRadius;
     this.bumpStops();
+    this.updateSway();
     const low = input.low;
     const torqueMul = low ? cfg.model.lowTorqueMul || cfg.lowTorqueMul : 1;
     let speed = 0;
@@ -434,16 +435,119 @@ class Vehicle {
     }
   }
 
+  // Korin visuaalinen jousto: kiihdytys painaa perää, jarrutus keulaa, töyssyt
+  // heilauttavat koria. Vain piirtoa varten (ei vaikuta fysiikkaan).
+  updateSway() {
+    const v = this.chassis.getLinearVelocity();
+    const a = this.chassis.getAngle();
+    const fwd = v.x * Math.cos(a) + v.y * Math.sin(a);
+    const up = -v.x * Math.sin(a) + v.y * Math.cos(a);
+    if (this.swayPrev) {
+      const dF = fwd - this.swayPrev.f;
+      const dU = up - this.swayPrev.u;
+      const tLean = Math.max(-0.045, Math.min(0.045, dF * 0.22));
+      this.leanV = ((this.leanV || 0) + (tLean - (this.lean || 0)) * 0.14) * 0.82;
+      this.lean = (this.lean || 0) + this.leanV;
+      const tBob = Math.max(-0.05, Math.min(0.05, -dU * 0.06));
+      this.bobV = ((this.bobV || 0) + (tBob - (this.bob || 0)) * 0.18) * 0.8;
+      this.bob = (this.bob || 0) + this.bobV;
+    }
+    this.swayPrev = { f: fwd, u: up };
+  }
+
   // ---------- Piirto ----------
 
   // Piirtojärjestys kuten oikeassa autossa: pyöränkotelot ja alusta -> renkaat ->
   // korin paneelit (lokasuoja peittää renkaan yläosan) -> vinssivaijeri.
+  // Auto piirretään ensin omaan puskuriinsa (WebGL: render target), jonka päälle
+  // lisätään kiilto ja varjostus vain auton pikseleihin (source-atop).
   draw(ctx, alpha) {
-    this.drawAt(ctx, this.lerped(0, alpha), [this.lerped(1, alpha), this.lerped(2, alpha)]);
+    const c = this.lerped(0, alpha);
+    const wheels = [this.lerped(1, alpha), this.lerped(2, alpha)];
+    const m = ctx.getTransform();
+    const k = Math.hypot(m.a, m.b);
+    if (!(k > 0) || typeof document === 'undefined') {
+      this.drawAt(ctx, c, wheels);
+      return;
+    }
+    const span = 9;
+    const S = Math.ceil(span * k);
+    if (!this.buf || this.buf.width !== S) {
+      this.buf = document.createElement('canvas');
+      this.buf.width = this.buf.height = S;
+    }
+    const g = this.buf.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, S, S);
+    g.setTransform(k, 0, 0, -k, S / 2 - c.x * k, S / 2 + c.y * k);
+    this.drawAt(g, c, wheels, true);
+    this.shade(g, c);
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.scale(1 / k, -1 / k);
+    ctx.drawImage(this.buf, -S / 2, -S / 2);
+    ctx.restore();
+    this.drawWinch(ctx, c);
+  }
+
+  // Valaistus auton pinnoille: yläpinnat kiiltävät, alaosa varjossa, lasissa/maalissa
+  // vinot heijastusjuovat, illalla lämmin sivuvalo auringon puolelta.
+  shade(g, c) {
+    const M = this.cfg.model;
+    const roof = (M.lightbarBeam ? M.lightbarBeam[1] : 1.1) + 0.05;
+    const low = -0.45 - this.cfg.wheelRadius;
+    const L = this.light || { sun: 0, night: 0 };
+    g.save();
+    g.globalCompositeOperation = 'source-atop';
+    g.translate(c.x, c.y);
+    g.rotate(c.a);
+    const v = g.createLinearGradient(0, roof, 0, low);
+    v.addColorStop(0, 'rgba(255,255,255,0.2)');
+    v.addColorStop(0.25, 'rgba(255,255,255,0.04)');
+    v.addColorStop(0.55, 'rgba(0,0,0,0)');
+    v.addColorStop(1, 'rgba(0,0,10,0.3)');
+    g.fillStyle = v;
+    g.fillRect(-6, low, 12, roof - low);
+    // Heijastusjuovat (vinot, kuin taivas heijastuisi kyljestä)
+    const sill = M.dirt ? M.dirt[2] : -0.3;
+    g.fillStyle = 'rgba(255,255,255,0.09)';
+    for (const [x0, w] of [[-0.9, 0.35], [-0.35, 0.12], [0.9, 0.22]]) {
+      g.beginPath();
+      g.moveTo(x0, sill);
+      g.lineTo(x0 + w, sill);
+      g.lineTo(x0 + w + 0.7, roof);
+      g.lineTo(x0 + 0.7, roof);
+      g.closePath();
+      g.fill();
+    }
+    // Aurinko oikealta: reunavalo; illalla lämmin ja voimakkaampi
+    const sunK = 1 - (L.night || 0) / 0.58;
+    const rim = g.createLinearGradient(3, 0, 0.5, 0);
+    const warm = L.sun || 0;
+    rim.addColorStop(0, `rgba(255,${Math.round(235 - warm * 90)},${Math.round(190 - warm * 120)},${(0.1 + warm * 0.18) * sunK})`);
+    rim.addColorStop(1, 'rgba(255,200,150,0)');
+    g.fillStyle = rim;
+    g.fillRect(0.5, low, 4, roof - low);
+    g.restore();
+  }
+
+  drawWinch(ctx, c) {
+    if (!this.winchTarget) return;
+    const cos = Math.cos(c.a);
+    const sin = Math.sin(c.a);
+    const [kx, ky] = this.cfg.hook;
+    const hx = c.x + kx * cos - ky * sin;
+    const hy = c.y + kx * sin + ky * cos;
+    ctx.strokeStyle = '#222';
+    ctx.lineWidth = 0.04;
+    ctx.beginPath();
+    ctx.moveTo(hx, hy);
+    ctx.lineTo(this.winchTarget.x, this.winchTarget.y);
+    ctx.stroke();
   }
 
   // c = korin paikka ja kulma, wheels = pyörien paikat (maailmakoordinaatit).
-  drawAt(ctx, c, wheels) {
+  drawAt(ctx, c, wheels, noWinch) {
     const M = this.cfg.model;
     const custom = !!M.draw;
     const cos = Math.cos(c.a);
@@ -466,6 +570,12 @@ class Vehicle {
     ctx.save();
     ctx.translate(c.x, c.y);
     ctx.rotate(c.a);
+    if (this.lean || this.bob) {
+      // Kori kallistuu akselien korkeudelta
+      ctx.translate(0, -0.3);
+      ctx.rotate(this.lean || 0);
+      ctx.translate(0, 0.3 + (this.bob || 0));
+    }
     if (custom) {
       M.draw(ctx, this);
       this.drawDirt(ctx);
@@ -473,7 +583,7 @@ class Vehicle {
     } else this.drawBody(ctx);
     ctx.restore();
 
-    if (this.winchTarget) {
+    if (!noWinch && this.winchTarget) {
       const [kx, ky] = this.cfg.hook;
       const hx = c.x + kx * cos - ky * sin;
       const hy = c.y + kx * sin + ky * cos;
@@ -1004,6 +1114,16 @@ class Vehicle {
     const r = this.cfg.wheelRadius;
     ctx.save();
     ctx.translate(w.x, w.y);
+    // Rengas painuu maata vasten (litistyy alhaalta)
+    if (this.groundY) {
+      const pen = r - (w.y - this.groundY(w.x));
+      if (pen > -0.04) {
+        const q = Math.min(0.07, (pen + 0.04) * 0.7);
+        ctx.translate(0, -r);
+        ctx.scale(1 + q * 0.5, 1 - q);
+        ctx.translate(0, r);
+      }
+    }
     ctx.rotate(w.a);
 
     // Rengas ja nappulat
@@ -1019,6 +1139,28 @@ class Vehicle {
       ctx.rotate((i / lugs) * Math.PI * 2);
       ctx.fillRect(r - lug, -lug * 0.57, lug + 0.005, lug * 1.14);
       ctx.restore();
+    }
+    // Kyljen kumikiilto
+    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+    ctx.lineWidth = r * 0.12;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.84, 0, Math.PI * 2);
+    ctx.stroke();
+    // Muta renkaassa: kertyy laikkuina ja pyörii renkaan mukana
+    const d = this.dirt || 0;
+    if (d > 0.03) {
+      ctx.strokeStyle = this.dirtColor || '#4a3a22';
+      for (let i = 0; i < 9; i++) {
+        const t0 = i * 0.7 + (i % 3) * 0.4;
+        const need = (i / 9) * 0.8;
+        if (d < need) continue;
+        ctx.globalAlpha = Math.min(0.9, (d - need) * 3);
+        ctx.lineWidth = r * (0.14 + (i % 4) * 0.05);
+        ctx.beginPath();
+        ctx.arc(0, 0, r * (0.9 - (i % 2) * 0.08), t0, t0 + 0.5 + (i % 3) * 0.3);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
     }
     ctx.strokeStyle = '#333';
     ctx.lineWidth = 0.02;

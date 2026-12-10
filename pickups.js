@@ -28,7 +28,7 @@ class Pickups {
         this.items.push({ type: 'fuel', x: fx, y: t.surfaceAt(fx) + 0.9, taken: false });
         const d = t.difficulty(fx);
         // Vaiheesta 4 alkaen kanisterit harvenevat
-        this.nextFuelX += (240 + 230 * d + this.rng() * 70) * (1 + 0.3 * t.extraHard(fx));
+        this.nextFuelX += (250 + 260 * d + this.rng() * 70) * (1 + 0.3 * t.extraHard(fx));
         if (Math.abs(this.nextCoinX - fx) < 8) this.nextCoinX = fx + 8;
       } else {
         const x0 = this.nextCoinX;

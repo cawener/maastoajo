@@ -77,14 +77,14 @@ const LEVELS = {
     unlockCost: 3000,
     friction: 0.6,
     drag: 0.08,
-    hardAt: 1300,
+    hardAt: 1100,
     waves: [
-      { freq: 0.03, a0: 4.0, a1: 11.0 },
+      { freq: 0.03, a0: 4.0, a1: 13.0 },
       { freq: 0.08, a0: 1.5, a1: 4.5 },
       { freq: 0.16, a0: 0.2, a1: 0.9 },
     ],
     rocks: null,
-    pits: { kind: 'sand', first: 180, gapMin: 200, gapMax: 340, lenMin: 10, lenMax: 18, depth: 0.55, depthMax: 1.05, resist: 0.55 },
+    pits: { kind: 'sand', first: 150, gapMin: 150, gapMax: 270, lenMin: 11, lenMax: 20, depth: 0.62, depthMax: 1.15, resist: 0.62 },
     trees: { density: 0.18, kinds: ['pine'], snow: false },
     colors: {
       skyTop: '#7fb6dc',
@@ -145,6 +145,9 @@ const ROCK_FRICTION = 1.6; // kumi kalliota vasten pitää hyvin
 const STAGE_LEN = 400; // vaiheen pituus (m)
 const ROCK_MAX_D = 1.3; // kivikoiden vaikeus kasvaa vielä tämän verran
 const PIT_FRICTION = 0.85;
+// Yleinen vaikeuskerroin: vaikeus kasvaa nopeammin ja maasto on jyrkempää.
+const HARD_RAMP = 0.75; // hardAt kerrotaan tällä (pienempi = nopeammin vaikeaa)
+const HILL_BOOST = 0.15; // mäkien lisäkorkeus täydellä vaikeudella
 
 // Upottavat kuopat: mutalammikko, suosilmäke, upottava hiekka, syvä hanki.
 const PIT_LOOK = {
@@ -214,7 +217,7 @@ class Terrain {
     const s = Math.max(0, x) / STAGE_LEN;
     const stage = Math.floor(s);
     const ramp = stage + smoothstep(0.82, 1, s - stage);
-    return Math.min(cap, 0.06 + (ramp * STAGE_LEN) / this.level.hardAt);
+    return Math.min(cap, 0.08 + (ramp * STAGE_LEN) / (this.level.hardAt * HARD_RAMP));
   }
 
   // Lisävaikeus vaiheesta 4 alkaen: 0 -> 1 vaiheeseen 8 mennessä.
@@ -222,7 +225,7 @@ class Terrain {
     const s = Math.max(0, x) / STAGE_LEN;
     const stage = Math.floor(s);
     const ramp = stage + smoothstep(0.82, 1, s - stage);
-    return Math.min(1, Math.max(0, (ramp - 2) * 0.2));
+    return Math.min(1, Math.max(0, (ramp - 1.5) * 0.2));
   }
 
   stageAt(x) {
@@ -238,7 +241,7 @@ class Terrain {
     let h = 0;
     for (const w of this.waves) {
       // Vaiheesta 4 alkaen jyrkemmät mäet ja isommat kumpareet
-      const amp = (w.a0 + (w.a1 - w.a0) * d) * (1 + e * (w.freq > 0.08 ? 0.55 : 0.3));
+      const amp = (w.a0 + (w.a1 - w.a0) * d) * (1 + HILL_BOOST * d) * (1 + e * (w.freq > 0.08 ? 0.55 : 0.3));
       h += amp * (Math.sin(t * w.freq + w.phase) - Math.sin(w.phase));
     }
     return h * smoothstep(0, 60, t);
@@ -253,7 +256,7 @@ class Terrain {
       const R = this.level.rocks;
       const d = this.difficulty(z.end, ROCK_MAX_D + 0.8 * this.extraHard(z.end));
       const gap = R.gapMin + (R.gapMax - R.gapMin) * this.zoneRng();
-      this.nextZoneX = z.end + gap * (1 - 0.3 * d);
+      this.nextZoneX = z.end + gap * (1 - 0.3 * d) * 0.85;
     }
   }
 
@@ -384,7 +387,7 @@ class Terrain {
       };
       this.pits.push(pit);
       const gap = P.gapMin + (P.gapMax - P.gapMin) * r();
-      this.nextPitX = end + gap * (1 - 0.35 * Math.min(1, d)) * (1 - 0.25 * this.extraHard(end));
+      this.nextPitX = end + gap * (1 - 0.35 * Math.min(1, d)) * (1 - 0.25 * this.extraHard(end)) * 0.85;
     }
   }
 

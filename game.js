@@ -1274,6 +1274,8 @@ function dayPhase() {
 // joten varjo siirtyy vasemmalle ja venyy illalla. Yöllä varjot haalistuvat.
 function drawCarShadow(car) {
   const L = game.terrain.light || { warm: 0, night: 0, sun: 0 };
+  car.light = L;
+  if (!car.groundY) car.groundY = (x) => game.terrain.heightAt(x);
   const r = car.cfg.wheelRadius;
   const c = car.lerped(0, game.alpha);
   const ws = [car.lerped(1, game.alpha), car.lerped(2, game.alpha)];
@@ -1329,9 +1331,13 @@ function drawTimeOfDay(car) {
       lamps.push({ l: [M.lightbarBeam[0], M.lightbarBeam[1] + (car.cfg.rack ? 0.18 : 0)], len: 17, spread: 0.3, a: 0.75 });
     }
   }
+  // Sama interpoloitu asento kuin auton piirrossa, muuten valot värisevät.
+  const cp = car.lerped(0, game.alpha);
+  const cs = Math.cos(cp.a);
+  const sn = Math.sin(cp.a);
   const shapes = lamps.map((L) => {
-    const p = ch.getWorldPoint(planck.Vec2(L.l[0], L.l[1]));
-    const a = ch.getAngle();
+    const p = { x: cp.x + L.l[0] * cs - L.l[1] * sn, y: cp.y + L.l[0] * sn + L.l[1] * cs };
+    const a = cp.a;
     const [sx, sy] = toScreen(p.x, p.y);
     return { ...L, sx, sy, ang: a, R: L.len * ppm };
   });
@@ -1348,7 +1354,7 @@ function drawTimeOfDay(car) {
   };
   // Pyyhitään pimeyttä: keila + pehmeä hehku lampun ympärillä + heikko valo auton ympärillä
   lc.globalCompositeOperation = 'destination-out';
-  const [cx, cy] = toScreen(ch.getPosition().x, ch.getPosition().y);
+  const [cx, cy] = toScreen(cp.x, cp.y);
   const amb = lc.createRadialGradient(cx, cy, 0, cx, cy, 3.2 * ppm);
   amb.addColorStop(0, 'rgba(0,0,0,0.35)');
   amb.addColorStop(1, 'rgba(0,0,0,0)');
