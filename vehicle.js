@@ -608,6 +608,8 @@ class Vehicle {
   drawSuspension(ctx, wl) {
     const cfg = this.cfg;
     const M = cfg.model;
+    // BJ40:llä on omat lehtijouset ja iskarit (drawUnderbody)
+    if (!M.draw) return;
     const r = cfg.wheelRadius;
     const sill = M.dirt ? M.dirt[2] : -0.3;
     const frameY = (M.frame ? M.frame[2] : sill - 0.06) - Math.max(0, (cfg.rideHeight || 0) * 0.8);
@@ -712,15 +714,20 @@ class Vehicle {
       ctx.closePath();
       ctx.fill();
     }
-    // Tikasrunko
+    // Tikasrunko: korotuksessa runko laskeutuu korin alle korotuspalojen varaan
+    const drop = Math.max(0, (cfg.rideHeight || 0) * 0.8);
+    if (drop > 0.03) {
+      ctx.fillStyle = '#2a2a2a';
+      for (const x of [-1.45, 0, 1.4]) ctx.fillRect(x - 0.07, -0.32 - drop, 0.14, drop + 0.04);
+    }
     ctx.fillStyle = '#1e1e1e';
-    ctx.fillRect(-1.75, -0.42, 3.45, 0.13);
+    ctx.fillRect(-1.75, -0.42 - drop, 3.45, 0.13);
     // Lehtijouset ja iskunvaimentimet
     const axles = [cfg.rearWheelX, cfg.frontWheelX];
     wheelsLocal.forEach((w, i) => {
       const ax = axles[i];
-      const p0 = [ax - 0.5, -0.36];
-      const p2 = [ax + 0.5, -0.36];
+      const p0 = [ax - 0.5, -0.36 - drop];
+      const p2 = [ax + 0.5, -0.36 - drop];
       const m = [w.x, w.y + 0.12];
       const cx = 2 * m[0] - 0.5 * (p0[0] + p2[0]);
       const cy = 2 * m[1] - 0.5 * (p0[1] + p2[1]);
@@ -737,7 +744,7 @@ class Vehicle {
       ctx.strokeStyle = cfg.lift ? '#e0b020' : '#555';
       ctx.lineWidth = cfg.lift ? 0.065 : 0.05;
       ctx.beginPath();
-      ctx.moveTo(ax + 0.28, -0.32);
+      ctx.moveTo(ax + 0.28, -0.32 - drop);
       ctx.lineTo(w.x + 0.14, w.y + 0.05);
       ctx.stroke();
       if (cfg.lift) {
