@@ -611,33 +611,142 @@ class Terrain {
     }
   }
 
+  // Maaperä: tekstuuri, kerrokset, rinteiden varjostus, kivet ja juuret (art.js).
+  drawSoil(ctx, art, pts, bottom, xMin, xMax, zones, inPit) {
+    const C = this.level.colors;
+    const id = this.levelId;
+    ctx.fillStyle = art.pattern(ctx, art.soil, SOIL_TILE_M);
+    fillBelow(ctx, pts, 0, bottom);
+
+    // Humuskerros pinnassa ja vaalea savijuova syvemmällä (seuraavat pinnan muotoa).
+    const seed = this.seed;
+    const wob = (x) => Math.sin(x * 0.21 + seed) * 0.18 + Math.sin(x * 0.67 + seed * 0.3) * 0.07;
+    if (id !== 'hiekkakuoppa') {
+      ctx.fillStyle = id === 'tunturi' ? 'rgba(40,36,30,0.18)' : 'rgba(30,18,8,0.22)';
+      fillBand(ctx, pts, 0, 0.45, (x) => wob(x * 1.7) * 0.35);
+    }
+    ctx.fillStyle = id === 'hiekkakuoppa' ? 'rgba(255,240,205,0.22)' : id === 'tunturi' ? 'rgba(190,182,168,0.2)' : 'rgba(196,150,96,0.2)';
+    fillBand(ctx, pts, 1.15, 1.45, wob);
+    ctx.fillStyle = 'rgba(0,0,0,0.1)';
+    fillBand(ctx, pts, 1.45, 1.55, wob);
+    if (id === 'hiekkakuoppa') {
+      ctx.fillStyle = 'rgba(120,90,40,0.12)';
+      fillBand(ctx, pts, 2.3, 2.6, (x) => wob(x + 40) * 0.6);
+    }
+
+    // Syvyys tummenee portaittain (pehmeä, pinnan muotoinen liukuma).
+    ctx.fillStyle = rgba(C.dirtBottom, 0.16);
+    for (const d of [0.9, 1.8, 2.8, 3.9, 5.2]) fillBelow(ctx, pts, -d, bottom);
+
+    // Rinteiden valo: aurinko oikealla ylhäällä. Kvantisoidut tasot -> vähän täyttökutsuja.
+    const buckets = new Map();
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x0, y0] = pts[i];
+      const [x1, y1] = pts[i + 1];
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+      const len = Math.hypot(dx, dy);
+      const dot = (-dy * SUN_DIR[0] + dx * SUN_DIR[1]) / len;
+      const q = Math.max(-4, Math.min(4, Math.round((dot - SUN_DIR[1]) * 14)));
+      if (q === 0) continue;
+      if (!buckets.has(q)) buckets.set(q, []);
+      buckets.get(q).push(i);
+    }
+    for (const [q, idx] of buckets) {
+      const a = Math.abs(q) * (q > 0 ? 0.035 : 0.045);
+      for (const [d0, d1, f] of [[0, 0.35, 1], [0.35, 0.9, 0.5]]) {
+        ctx.fillStyle = q > 0 ? `rgba(255,236,190,${a * f})` : `rgba(20,12,30,${a * f})`;
+        ctx.beginPath();
+        for (const i of idx) {
+          const [x0, y0] = pts[i];
+          const [x1, y1] = pts[i + 1];
+          ctx.moveTo(x0, y0 - d0);
+          ctx.lineTo(x1, y1 - d0);
+          ctx.lineTo(x1, y1 - d1);
+          ctx.lineTo(x0, y0 - d1);
+          ctx.closePath();
+        }
+        ctx.fill();
+      }
+    }
+
+    // Kivet maan sisällä (paikat hajautuksesta -> pysyvät paikoillaan).
+    const inRock = (x) => zones.some((z) => x >= z.start + 1 && x <= z.end - 1);
+    const SC = 1.4;
+    for (let k = Math.floor((xMin - 1) / SC); k <= Math.ceil((xMax + 1) / SC); k++) {
+      if (hash01(k, seed + 31) < 0.4) continue;
+      const x = k * SC + hash01(k, seed + 32) * SC;
+      const depth = 0.55 + hash01(k, seed + 33) * 3.2;
+      if (inPit(x, 0.8) || (depth < 1.7 && inRock(x))) continue;
+      const s = art.stones[Math.floor(hash01(k, seed + 34) * art.stones.length)];
+      const sc = 0.7 + hash01(k, seed + 35) * 0.6;
+      const y = this.heightAt(x) - depth;
+      ctx.drawImage(s.img, x - (s.w * sc) / 2, y - (s.h * sc) / 2, s.w * sc, s.h * sc);
+    }
+    // Juuret pinnan alla
+    if (art.roots.length) {
+      const RC = 2.4;
+      for (let k = Math.floor((xMin - 2) / RC); k <= Math.ceil((xMax + 2) / RC); k++) {
+        if (hash01(k, seed + 41) > (id === 'suo' ? 0.3 : 0.4)) continue;
+        const x = k * RC + hash01(k, seed + 42) * RC;
+        if (inPit(x, 1) || inRock(x)) continue;
+        const r = art.roots[Math.floor(hash01(k, seed + 43) * art.roots.length)];
+        const top = this.heightAt(x) - 0.12;
+        ctx.drawImage(r.img, x - r.w / 2, top - r.h, r.w, r.h);
+      }
+    }
+  }
+
+  // Ruohotupsut, varvut ja lumikasat pinnalla.
+  drawTufts(ctx, art, xMin, xMax, inZone, inPit) {
+    const density = { maaseutu: 0.85, suo: 0.8, hiekkakuoppa: 0.22, tunturi: 0.4 }[this.levelId] ?? 0.5;
+    const TC = 0.45;
+    const seed = this.seed;
+    for (let k = Math.floor((xMin - 1) / TC); k <= Math.ceil((xMax + 1) / TC); k++) {
+      if (hash01(k, seed + 51) > density) continue;
+      const x = k * TC + hash01(k, seed + 52) * TC;
+      if (inZone(x) || inPit(x, 0.4)) continue;
+      const t = art.tufts[Math.floor(hash01(k, seed + 53) * art.tufts.length)];
+      const sc = 0.75 + hash01(k, seed + 54) * 0.55;
+      const w = t.w * sc;
+      const h = t.h * sc;
+      ctx.drawImage(t.img, x - w / 2, this.heightAt(x) - 0.07, w, h);
+    }
+  }
+
   // Maa, pinta ja kivikot maailmakoordinaateissa (konteksti valmiiksi muunnettu).
   draw(ctx, xMin, xMax, yMin) {
     const C = this.level.colors;
     const pts = this.points(xMin - 1, xMax + 1);
     const bottom = yMin - 5;
 
-    const dirt = ctx.createLinearGradient(0, pts[0][1], 0, bottom);
-    dirt.addColorStop(0, C.dirtTop);
-    dirt.addColorStop(1, C.dirtBottom);
-    ctx.fillStyle = dirt;
-    ctx.beginPath();
-    ctx.moveTo(pts[0][0], bottom);
-    for (const [x, y] of pts) ctx.lineTo(x, y);
-    ctx.lineTo(pts[pts.length - 1][0], bottom);
-    ctx.closePath();
-    ctx.fill();
-
+    const art = typeof TerrainArt !== 'undefined' ? TerrainArt.get(this.levelId) : null;
     const zones = this.zonesInRange(xMin - 1, xMax + 1);
     const pitsHere = this.pitsInRange(xMin - 1, xMax + 1);
     const inZone = (x) =>
       zones.some((z) => x >= z.start + 1.5 && x <= z.end - 1.5) || pitsHere.some((p) => x > p.start + 0.6 && x < p.end - 0.6);
+    const inPit = (x, m) => pitsHere.some((p) => x > p.start - m && x < p.end + m);
+
+    if (art) {
+      this.drawSoil(ctx, art, pts, bottom, xMin, xMax, zones, inPit);
+    } else {
+      const dirt = ctx.createLinearGradient(0, pts[0][1], 0, bottom);
+      dirt.addColorStop(0, C.dirtTop);
+      dirt.addColorStop(1, C.dirtBottom);
+      ctx.fillStyle = dirt;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], bottom);
+      for (const [x, y] of pts) ctx.lineTo(x, y);
+      ctx.lineTo(pts[pts.length - 1][0], bottom);
+      ctx.closePath();
+      ctx.fill();
+    }
 
     // Kivikoiden kalliopinta: harmaa vyöhyke pinnan alla.
     for (const z of zones) {
       const zp = pts.filter(([x]) => x >= z.start + 1.5 && x <= z.end - 1.5);
       if (zp.length < 2) continue;
-      ctx.fillStyle = C.rock;
+      ctx.fillStyle = art ? art.pattern(ctx, art.rock, ROCK_TILE_M) : C.rock;
       ctx.beginPath();
       zp.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       for (let i = zp.length - 1; i >= 0; i--) ctx.lineTo(zp[i][0], zp[i][1] - 1.4);
@@ -689,6 +798,7 @@ class Terrain {
     };
     strokeSurface(C.topDark, 0.55, -0.12);
     strokeSurface(C.top, 0.3, 0);
+    if (art) this.drawTufts(ctx, art, xMin, xMax, inZone, inPit);
 
     // Lohkareet
     for (const z of zones) {
