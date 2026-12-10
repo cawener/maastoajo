@@ -401,3 +401,85 @@ function fillBand(ctx, pts, d0, d1, wobble) {
   ctx.closePath();
   ctx.fill();
 }
+
+// ---------- Tausta: pilvet ja metsänrajan siluetit (ruutukoordinaatit, ei käännetä) ----------
+
+TerrainArt.prototype.cloud = function (i) {
+  this.clouds = this.clouds || [];
+  if (!this.clouds[i]) {
+    const r = artRng(i * 977 + this.levelId.length);
+    const W = 260;
+    const H = 110;
+    const c = makeCanvas(W, H);
+    const g = c.getContext('2d');
+    const overcast = this.levelId === 'suo';
+    g.filter = 'blur(1.5px)';
+    const puffs = [];
+    const n = 5 + Math.floor(r() * 4);
+    for (let k = 0; k < n; k++) {
+      const t = k / (n - 1);
+      const rad = 18 + Math.sin(t * Math.PI) * (22 + r() * 16);
+      puffs.push([30 + t * (W - 60) + (r() - 0.5) * 14, H - 22 - rad * 0.55 - r() * 6, rad]);
+    }
+    // Varjopuoli alle, valopuoli päälle
+    for (const [x, y, rad] of puffs) {
+      g.fillStyle = overcast ? '#b7bfbf' : '#d5dee8';
+      g.beginPath();
+      g.arc(x, y + 5, rad, 0, Math.PI * 2);
+      g.fill();
+    }
+    for (const [x, y, rad] of puffs) {
+      g.fillStyle = overcast ? '#e4e8e6' : '#ffffff';
+      g.beginPath();
+      g.arc(x - 2, y - 3, rad * 0.88, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.filter = 'none';
+    // Tasainen pohja
+    g.globalCompositeOperation = 'destination-out';
+    g.fillRect(0, H - 16, W, 16);
+    this.clouds[i] = c;
+  }
+  return this.clouds[i];
+};
+
+// Puun siluetti annetulla värillä (kauempana olevat metsänrajat).
+TerrainArt.prototype.silhouette = function (kind, color) {
+  this.sils = this.sils || {};
+  const key = kind + color;
+  if (!this.sils[key]) {
+    const W = 40;
+    const H = 80;
+    const c = makeCanvas(W, H);
+    const g = c.getContext('2d');
+    g.fillStyle = color;
+    if (kind === 'birch' || kind === 'round') {
+      g.fillRect(W / 2 - 1.5, H * 0.5, 3, H * 0.5);
+      g.beginPath();
+      g.ellipse(W / 2, H * 0.42, W * 0.36, H * 0.36, 0, 0, Math.PI * 2);
+      g.fill();
+    } else {
+      // kuusi/mänty: porrastettu kartio
+      g.beginPath();
+      g.moveTo(W / 2, 0);
+      const tiers = 5;
+      for (let t = 1; t <= tiers; t++) {
+        const y = (H * 0.92 * t) / tiers;
+        const hw = (W * 0.48 * t) / tiers;
+        g.lineTo(W / 2 + hw, y);
+        g.lineTo(W / 2 + hw * 0.55, y - 2);
+      }
+      for (let t = tiers; t >= 1; t--) {
+        const y = (H * 0.92 * t) / tiers;
+        const hw = (W * 0.48 * t) / tiers;
+        g.lineTo(W / 2 - hw * 0.55, y - 2);
+        g.lineTo(W / 2 - hw, y);
+      }
+      g.closePath();
+      g.fill();
+      g.fillRect(W / 2 - 1.5, H * 0.9, 3, H * 0.1);
+    }
+    this.sils[key] = c;
+  }
+  return this.sils[key];
+};

@@ -566,9 +566,11 @@ class Terrain {
 
   // ---------- Piirto ----------
 
-  // Taivas ja parallaksikukkulat. Piirretään ruutukoordinaateissa.
-  drawBackground(ctx, w, h, camX, camY, ppm) {
+  // Taivas, pilvet ja parallaksikerrokset. Piirretään ruutukoordinaateissa.
+  // Kerrokset kaukaa lähelle; jokaisen alaosaan ilmaperspektiivin usva.
+  drawBackground(ctx, w, h, camX, camY, ppm, time = 0) {
     const C = this.level.colors;
+    const id = this.levelId;
     const sky = ctx.createLinearGradient(0, 0, 0, h);
     sky.addColorStop(0, C.skyTop);
     sky.addColorStop(1, C.skyBottom);
@@ -580,8 +582,126 @@ class Terrain {
     ctx.arc(w * 0.8, h * 0.18, Math.min(w, h) * 0.06, 0, Math.PI * 2);
     ctx.fill();
 
-    this.drawHillLayer(ctx, w, h, camX, camY, ppm, 0.15, C.hills[0], 0.55, 0.004, 90);
-    this.drawHillLayer(ctx, w, h, camX, camY, ppm, 0.35, C.hills[1], 0.68, 0.009, 50);
+    const art = typeof TerrainArt !== 'undefined' ? TerrainArt.get(id) : null;
+    if (!art) {
+      this.drawHillLayer(ctx, w, h, camX, camY, ppm, 0.15, C.hills[0], 0.55, 0.004, 90);
+      this.drawHillLayer(ctx, w, h, camX, camY, ppm, 0.35, C.hills[1], 0.68, 0.009, 50);
+      return;
+    }
+    const sc = Math.min(1.4, Math.max(0.6, h / 640));
+    this.drawClouds(ctx, art, w, h, camX, ppm, time, 0.015, 3, 0.45 * sc, 0, id === 'suo' ? 0.75 : 0.55);
+    const far = mixHex(C.hills[0], C.skyBottom, 0.45);
+    const tunturi = id === 'tunturi';
+    const dunes = id === 'hiekkakuoppa';
+    this.drawRidge(ctx, art, w, h, camX, camY, ppm, {
+      factor: 0.06, color: far, base: dunes ? 0.56 : 0.5, freq: 0.0021, amp: (dunes ? 70 : tunturi ? 150 : 110) * sc,
+      sharp: tunturi ? 0.8 : 0.25, snow: tunturi, haze: 0.45, seed: 1,
+    });
+    this.drawClouds(ctx, art, w, h, camX, ppm, time, 0.04, 7, 0.65 * sc, 1, id === 'suo' ? 0.8 : 0.7);
+    this.drawRidge(ctx, art, w, h, camX, camY, ppm, {
+      factor: 0.15, color: C.hills[0], base: 0.57, freq: 0.004, amp: 90 * sc, sharp: tunturi ? 0.5 : 0, snow: tunturi,
+      trees: 14 * sc, haze: 0.35, seed: 2,
+    });
+    this.drawRidge(ctx, art, w, h, camX, camY, ppm, {
+      factor: 0.35, color: C.hills[1], base: 0.68, freq: 0.009, amp: 50 * sc, sharp: 0, trees: 26 * sc, haze: 0.22, seed: 3,
+    });
+  }
+
+  drawClouds(ctx, art, w, h, camX, ppm, time, factor, speed, scale, layer, alpha) {
+    const cell = 340 * scale;
+    const off = camX * ppm * factor + time * speed;
+    const seed = this.seed + 100 + layer * 17;
+    ctx.globalAlpha = alpha;
+    for (let i = Math.floor(off / cell) - 1; i <= Math.floor((off + w) / cell) + 1; i++) {
+      if (hash01(i, seed) > (this.levelId === 'suo' ? 0.6 : 0.38)) continue;
+      const img = art.cloud(Math.floor(hash01(i, seed + 1) * 4));
+      const s = scale * (0.6 + hash01(i, seed + 2) * 0.7);
+      const x = i * cell + hash01(i, seed + 3) * cell * 0.5 - off;
+      const y = h * (0.03 + hash01(i, seed + 4) * (layer ? 0.3 : 0.2)) + (layer ? 20 : 0);
+      ctx.drawImage(img, x, y, img.width * s, img.height * s);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Yksi parallaksiharjanne. Valmiiksi piirretyt laatat (512 px) siirretään ruudulla:
+  // sama malli kuin WebGL:ssä (tekstuuri per laatta, liikutetaan vain quadia).
+  drawRidge(ctx, art, w, h, camX, camY, ppm, o) {
+    const TW = 512;
+    const offset = camX * ppm * o.factor;
+    const yShift = Math.round(camY * ppm * o.factor * 0.3);
+    const cache = (this.ridgeTiles = this.ridgeTiles || new Map());
+    const pad = Math.ceil(h * 0.5);
+    for (let t = Math.floor(offset / TW); t <= Math.floor((offset + w) / TW); t++) {
+      const key = `${o.seed}:${t}:${w}:${h}`;
+      let tile = cache.get(key);
+      if (!tile) {
+        tile = makeCanvas(TW, h + pad);
+        this.paintRidge(tile.getContext('2d'), art, TW, h, t * TW, o);
+        cache.set(key, tile);
+        if (cache.size > 40) cache.delete(cache.keys().next().value);
+      }
+      ctx.drawImage(tile, Math.round(t * TW - offset), yShift);
+    }
+    if (yShift < -pad) {
+      ctx.fillStyle = rgba(this.level.colors.skyBottom, 1);
+      ctx.fillRect(0, h + pad + yShift, w, -pad - yShift);
+    }
+  }
+
+  paintRidge(ctx, art, w, h, offset, o) {
+    const yShift = 0;
+    const yAt = (u) => {
+      const f = o.freq;
+      const smooth = Math.sin(u * f) * 0.6 + Math.sin(u * f * 2.3 + 1.7 + o.seed) * 0.4;
+      const peaks = 1 - Math.abs(Math.sin(u * f * 1.3 + o.seed)) * 2;
+      return h * o.base + yShift - o.amp * (smooth * (1 - o.sharp) + peaks * o.sharp + Math.sin(u * f * 9 + o.seed) * 0.04);
+    };
+    ctx.beginPath();
+    ctx.moveTo(0, yAt(offset));
+    for (let sx = 0; sx <= w + 8; sx += 8) ctx.lineTo(sx, yAt(sx + offset));
+    ctx.lineTo(w, h * 2);
+    ctx.lineTo(0, h * 2);
+    ctx.closePath();
+    ctx.fillStyle = o.color;
+    ctx.fill();
+    if (o.snow) {
+      ctx.save();
+      ctx.clip();
+      const capY = h * o.base + yShift - o.amp * 0.35;
+      const g = ctx.createLinearGradient(0, capY - o.amp, 0, capY + 12);
+      g.addColorStop(0, 'rgba(250,252,255,0.95)');
+      g.addColorStop(0.8, 'rgba(250,252,255,0.8)');
+      g.addColorStop(1, 'rgba(250,252,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, capY - o.amp * 1.5, w, o.amp * 1.5 + 12);
+      ctx.restore();
+    }
+    if (o.trees) {
+      const T = this.level.trees;
+      const cell = o.trees * 2.2;
+      const silCol = mixHex(o.color, '#1c2a22', o.factor > 0.2 ? 0.28 : 0.16);
+      for (let i = Math.floor(offset / cell) - 1; i <= Math.floor((offset + w) / cell) + 1; i++) {
+        // Metsiköt: tiheys vaihtelee aaltona, jotta syntyy aukeita ja metsänrajoja.
+        const grove = 0.5 + 0.5 * Math.sin(i * 0.23 + o.seed * 3);
+        if (hash01(i, this.seed + o.seed * 13) > T.density * (0.4 + grove * 1.1)) continue;
+        const u = i * cell + hash01(i, this.seed + o.seed * 13 + 1) * cell;
+        const y = yAt(u);
+        if (o.snow && y < h * o.base + yShift - o.amp * 0.3) continue; // puuraja
+        const k = T.kinds[Math.floor(hash01(i, this.seed + o.seed * 13 + 2) * T.kinds.length)];
+        const img = art.silhouette(k === 'birch' ? 'round' : 'spruce', silCol);
+        const th = o.trees * (0.7 + hash01(i, this.seed + o.seed * 13 + 3) * 0.6);
+        ctx.drawImage(img, u - offset - th / 4, y - th * 0.92, th / 2, th);
+      }
+    }
+    // Usva harjanteen juurella
+    const top = h * o.base + yShift - o.amp * 0.2;
+    const g = ctx.createLinearGradient(0, top, 0, top + h * 0.3);
+    g.addColorStop(0, rgba(this.level.colors.skyBottom, 0));
+    g.addColorStop(1, rgba(this.level.colors.skyBottom, o.haze));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, top, w, h * 0.3);
+    ctx.fillStyle = rgba(this.level.colors.skyBottom, o.haze);
+    ctx.fillRect(0, top + h * 0.3, w, h * 2);
   }
 
   drawHillLayer(ctx, w, h, camX, camY, ppm, factor, color, baseFrac, freq, amp) {

@@ -1215,7 +1215,7 @@ function render() {
     const a = game.shake * ppm * 0.5;
     ctx.translate((Math.random() - 0.5) * a, (Math.random() - 0.5) * a);
   }
-  terrain.drawBackground(ctx, W, H, camX, camY, ppm);
+  terrain.drawBackground(ctx, W, H, camX, camY, ppm, game.time);
 
   const xMin = camX - (W * ANCHOR_X) / ppm;
   const xMax = camX + (W * (1 - ANCHOR_X)) / ppm;
