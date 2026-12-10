@@ -1215,6 +1215,7 @@ function render() {
     const a = game.shake * ppm * 0.5;
     ctx.translate((Math.random() - 0.5) * a, (Math.random() - 0.5) * a);
   }
+  terrain.light = dayPhase();
   terrain.drawBackground(ctx, W, H, camX, camY, ppm, game.time);
 
   const xMin = camX - (W * ANCHOR_X) / ppm;
@@ -1242,6 +1243,7 @@ function render() {
   drawCrates(xMin, xMax);
   drawParticles();
   drawGhost();
+  drawCarShadow(car);
   car.draw(ctx, game.alpha);
   terrain.drawPits(ctx, xMin, xMax, game.time);
   ctx.restore();
@@ -1259,13 +1261,42 @@ function render() {
 // Vaiheiden edetessä päivä kääntyy illaksi ja yöksi: lämmin ilta-aurinko,
 // sitten hämärä. Hämärässä syttyvät ajovalot (ja lisävalot).
 function dayPhase() {
-  if (game.state === 'menu') return { warm: 0, night: 0 };
+  if (game.state === 'menu') return { warm: 0, night: 0, sun: 0 };
   const sf = game.distance / STAGE_LEN;
   const warm = Math.max(0, 1 - Math.abs(sf - 3) / 1.3) * 0.22;
   const night = Math.max(0, Math.min(1, (sf - 3.6) / 1.6)) * 0.58;
-  return { warm, night };
+  // Auringon lasku 0..1 (1 = laskenut harjanteiden taakse)
+  const sun = Math.max(0, Math.min(1, (sf - 1.4) / 3.2));
+  return { warm, night, sun };
 }
 
+// Auton varjo: pyörien ja korin alle pehmeät läiskät. Aurinko on oikealla,
+// joten varjo siirtyy vasemmalle ja venyy illalla. Yöllä varjot haalistuvat.
+function drawCarShadow(car) {
+  const L = game.terrain.light || { warm: 0, night: 0, sun: 0 };
+  const r = car.cfg.wheelRadius;
+  const c = car.lerped(0, game.alpha);
+  const ws = [car.lerped(1, game.alpha), car.lerped(2, game.alpha)];
+  const fade = (1 - (L.night / 0.58) * 0.8) * (0.75 + (1 - L.sun) * 0.15);
+  const lean = 0.35 + L.sun * 2.2; // varjon siirtymä per korkeusmetri
+  const stretch = 1 + L.sun * 1.4;
+  const T = game.terrain;
+  // Kori: korkeus maasta keskikohdassa
+  const midX = (ws[0].x + ws[1].x) / 2;
+  const span = Math.abs(ws[1].x - ws[0].x) + r * 2.4;
+  const hc = Math.max(0, c.y - T.heightAt(c.x));
+  const ac = fade * 0.8 * Math.max(0, 1 - hc / 7);
+  drawGroundShadow(ctx, T, midX - hc * lean, span * stretch * (1 + hc * 0.08), 0.5 + hc * 0.08, ac);
+  for (const w of ws) {
+    const hw = Math.max(0, w.y - r - T.heightAt(w.x));
+    const aw = fade * Math.max(0, 1 - hw / 3);
+    drawGroundShadow(ctx, T, w.x - hw * lean - r * L.sun * 0.6, r * 2.6 * stretch * (1 + hw * 0.15), 0.3 + hw * 0.06, aw);
+  }
+}
+
+// Yö: pimeys piirretään omaan valokarttaan, josta valot "pyyhkivät" pimeyttä pois
+// (WebGL: valokartta-tekstuuri, kerrotaan näkymän päälle).
+let lightMap = null;
 function drawTimeOfDay(car) {
   const { warm, night } = dayPhase();
   car.lightsOn = night > 0.12;
@@ -1274,36 +1305,88 @@ function drawTimeOfDay(car) {
     ctx.fillRect(0, 0, W, H);
   }
   if (night <= 0.005) return;
-  ctx.fillStyle = `rgba(8,12,40,${night})`;
-  ctx.fillRect(0, 0, W, H);
-  if (!car.lightsOn) return;
-  // Valokeilat: lisätään valoa (lighter) pimennyksen päälle
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
+  if (!lightMap || lightMap.width !== W || lightMap.height !== H) {
+    lightMap = document.createElement('canvas');
+    lightMap.width = W;
+    lightMap.height = H;
+  }
+  const lc = lightMap.getContext('2d');
+  lc.globalCompositeOperation = 'source-over';
+  lc.clearRect(0, 0, W, H);
+  const dark = lc.createLinearGradient(0, 0, 0, H);
+  dark.addColorStop(0, `rgba(10,16,48,${night * 1.0})`);
+  dark.addColorStop(1, `rgba(6,8,28,${Math.min(0.85, night * 1.35)})`);
+  lc.fillStyle = dark;
+  lc.fillRect(0, 0, W, H);
+
+  const k = night / 0.58;
   const ch = car.chassis;
-  const beam = (lx, ly, len, spread, alpha) => {
-    const p = ch.getWorldPoint(planck.Vec2(lx, ly));
+  const M = car.cfg.model;
+  const lamps = [];
+  if (car.lightsOn) {
+    lamps.push({ l: M.headlight, len: 12, spread: 0.2, a: 0.62 });
+    if (car.cfg.lightbar && (M.acc ? M.acc.roof : true)) {
+      lamps.push({ l: [M.lightbarBeam[0], M.lightbarBeam[1] + (car.cfg.rack ? 0.18 : 0)], len: 17, spread: 0.3, a: 0.75 });
+    }
+  }
+  const shapes = lamps.map((L) => {
+    const p = ch.getWorldPoint(planck.Vec2(L.l[0], L.l[1]));
     const a = ch.getAngle();
     const [sx, sy] = toScreen(p.x, p.y);
-    const L = len * ppm;
-    const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, L);
-    g.addColorStop(0, `rgba(255,240,190,${alpha})`);
-    g.addColorStop(1, 'rgba(255,240,190,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.moveTo(sx, sy);
-    const dirs = [-spread, spread];
-    for (const d of dirs) {
-      const ang = -(a - 0.05 + d);
-      ctx.lineTo(sx + Math.cos(ang) * L, sy + Math.sin(ang) * L);
+    return { ...L, sx, sy, ang: a, R: L.len * ppm };
+  });
+  const beamPath = (g, S) => {
+    g.beginPath();
+    g.moveTo(S.sx, S.sy);
+    const n = 8;
+    for (let i = 0; i <= n; i++) {
+      const d = -S.spread + (2 * S.spread * i) / n;
+      const ang = -(S.ang - 0.05 + d);
+      g.lineTo(S.sx + Math.cos(ang) * S.R, S.sy + Math.sin(ang) * S.R);
     }
-    ctx.closePath();
-    ctx.fill();
+    g.closePath();
   };
-  const k = night / 0.58;
-  const M = car.cfg.model;
-  beam(M.headlight[0], M.headlight[1], 10, 0.16, 0.45 * k);
-  if (car.cfg.lightbar && (M.acc ? M.acc.roof : true)) beam(M.lightbarBeam[0], M.lightbarBeam[1] + (car.cfg.rack ? 0.18 : 0), 16, 0.28, 0.4 * k);
+  // Pyyhitään pimeyttä: keila + pehmeä hehku lampun ympärillä + heikko valo auton ympärillä
+  lc.globalCompositeOperation = 'destination-out';
+  const [cx, cy] = toScreen(ch.getPosition().x, ch.getPosition().y);
+  const amb = lc.createRadialGradient(cx, cy, 0, cx, cy, 3.2 * ppm);
+  amb.addColorStop(0, 'rgba(0,0,0,0.35)');
+  amb.addColorStop(1, 'rgba(0,0,0,0)');
+  lc.fillStyle = amb;
+  lc.fillRect(cx - 4 * ppm, cy - 4 * ppm, 8 * ppm, 8 * ppm);
+  for (const S of shapes) {
+    const g = lc.createRadialGradient(S.sx, S.sy, 0, S.sx, S.sy, S.R);
+    g.addColorStop(0, `rgba(0,0,0,${S.a})`);
+    g.addColorStop(0.35, `rgba(0,0,0,${S.a * 0.55})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    lc.fillStyle = g;
+    beamPath(lc, S);
+    lc.fill();
+    const halo = lc.createRadialGradient(S.sx, S.sy, 0, S.sx, S.sy, 1.1 * ppm);
+    halo.addColorStop(0, 'rgba(0,0,0,0.9)');
+    halo.addColorStop(1, 'rgba(0,0,0,0)');
+    lc.fillStyle = halo;
+    lc.fillRect(S.sx - 1.2 * ppm, S.sy - 1.2 * ppm, 2.4 * ppm, 2.4 * ppm);
+  }
+  ctx.drawImage(lightMap, 0, 0);
+
+  // Valon lämmin sävy lisätään päälle
+  if (!shapes.length) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const S of shapes) {
+    const g = ctx.createRadialGradient(S.sx, S.sy, 0, S.sx, S.sy, S.R);
+    g.addColorStop(0, `rgba(255,226,160,${0.1 * k})`);
+    g.addColorStop(1, 'rgba(255,236,180,0)');
+    ctx.fillStyle = g;
+    beamPath(ctx, S);
+    ctx.fill();
+    const glow = ctx.createRadialGradient(S.sx, S.sy, 0, S.sx, S.sy, 0.5 * ppm);
+    glow.addColorStop(0, `rgba(255,250,220,${0.9 * k})`);
+    glow.addColorStop(1, 'rgba(255,250,220,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(S.sx - 0.6 * ppm, S.sy - 0.6 * ppm, 1.2 * ppm, 1.2 * ppm);
+  }
   ctx.restore();
 }
 

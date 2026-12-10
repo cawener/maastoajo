@@ -483,3 +483,40 @@ TerrainArt.prototype.silhouette = function (kind, color) {
   }
   return this.sils[key];
 };
+
+// ---------- Valaistus ----------
+
+// Pehmeä varjoläiskä (valmiiksi piirretty; WebGL: yksi tekstuuri, venytetty quad).
+let SHADOW_BLOB = null;
+function shadowBlob() {
+  if (!SHADOW_BLOB) {
+    const c = makeCanvas(128, 64);
+    const g = c.getContext('2d');
+    g.translate(64, 32);
+    g.scale(1, 0.5);
+    const gr = g.createRadialGradient(0, 0, 0, 0, 0, 62);
+    gr.addColorStop(0, 'rgba(0,0,0,1)');
+    gr.addColorStop(0.5, 'rgba(0,0,0,0.8)');
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr;
+    g.beginPath();
+    g.arc(0, 0, 62, 0, Math.PI * 2);
+    g.fill();
+    SHADOW_BLOB = c;
+  }
+  return SHADOW_BLOB;
+}
+
+// Varjo maan pinnalle kohtaan x (maailmakoordinaatit), maan kaltevuuden suuntaisena.
+function drawGroundShadow(ctx, terrain, x, width, thick, alpha) {
+  if (alpha <= 0.01) return;
+  const y = terrain.heightAt(x);
+  const a = Math.atan2(terrain.heightAt(x + 0.4) - terrain.heightAt(x - 0.4), 0.8);
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, alpha);
+  ctx.translate(x, y);
+  ctx.rotate(a);
+  ctx.translate(0, thick * 0.22);
+  ctx.drawImage(shadowBlob(), -width / 2, -thick / 2, width, thick);
+  ctx.restore();
+}

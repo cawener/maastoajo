@@ -577,10 +577,7 @@ class Terrain {
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, h);
 
-    ctx.fillStyle = C.sun;
-    ctx.beginPath();
-    ctx.arc(w * 0.8, h * 0.18, Math.min(w, h) * 0.06, 0, Math.PI * 2);
-    ctx.fill();
+    this.drawSky(ctx, w, h, time);
 
     const art = typeof TerrainArt !== 'undefined' ? TerrainArt.get(id) : null;
     if (!art) {
@@ -605,6 +602,61 @@ class Terrain {
     this.drawRidge(ctx, art, w, h, camX, camY, ppm, {
       factor: 0.35, color: C.hills[1], base: 0.68, freq: 0.009, amp: 50 * sc, sharp: 0, trees: 26 * sc, haze: 0.22, seed: 3,
     });
+  }
+
+  // Aurinko laskee vaiheiden edetessä: hehku, iltarusko horisontissa, yöllä kuu ja tähdet.
+  drawSky(ctx, w, h, time) {
+    const C = this.level.colors;
+    const L = this.light || { warm: 0, night: 0, sun: 0 };
+    const sun = L.sun;
+    const nightK = L.night / 0.58;
+    const R = Math.min(w, h) * 0.06;
+    const sx = w * (0.8 - sun * 0.08);
+    const sy = h * (0.18 + sun * 0.52);
+    // Iltarusko horisontissa
+    if (sun > 0.25) {
+      const k = Math.min(1, (sun - 0.25) / 0.5) * (1 - nightK * 0.7);
+      const g = ctx.createLinearGradient(0, h * 0.25, 0, h * 0.75);
+      g.addColorStop(0, 'rgba(255,150,80,0)');
+      g.addColorStop(1, `rgba(255,140,70,${0.45 * k})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, h * 0.25, w, h * 0.75);
+    }
+    // Tähdet (yöpimennys himmentää niitä myöhemmin, joten piirretään kirkkaina)
+    if (nightK > 0.2) {
+      ctx.fillStyle = `rgba(255,255,255,${Math.min(1, (nightK - 0.2) * 1.6)})`;
+      for (let i = 0; i < 90; i++) {
+        const x = hash01(i, 901) * w;
+        const y = hash01(i, 902) * h * 0.5;
+        const tw = 0.6 + 0.4 * Math.sin(time * 2 + i);
+        const s = (hash01(i, 903) < 0.15 ? 2.2 : 1.3) * tw;
+        ctx.fillRect(x, y, s, s);
+      }
+      const mx = w * 0.22;
+      const my = h * 0.16;
+      const halo = ctx.createRadialGradient(mx, my, 0, mx, my, R * 4);
+      halo.addColorStop(0, `rgba(220,230,255,${0.35 * nightK})`);
+      halo.addColorStop(1, 'rgba(220,230,255,0)');
+      ctx.fillStyle = halo;
+      ctx.fillRect(mx - R * 4, my - R * 4, R * 8, R * 8);
+      ctx.fillStyle = `rgba(245,245,230,${nightK})`;
+      ctx.beginPath();
+      ctx.arc(mx, my, R * 0.75, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Auringon hehku ja kiekko (ilta: punertuu ja suurenee)
+    const warmCol = sun > 0.4 ? [255, 170 - (sun - 0.4) * 90, 90 - (sun - 0.4) * 60] : [255, 236, 170];
+    const col = warmCol.map(Math.round).join(',');
+    const halo = ctx.createRadialGradient(sx, sy, R * 0.8, sx, sy, R * (5 + sun * 3));
+    halo.addColorStop(0, `rgba(${col},${0.45 * (1 - nightK)})`);
+    halo.addColorStop(0.35, `rgba(${col},${0.14 * (1 - nightK)})`);
+    halo.addColorStop(1, `rgba(${col},0)`);
+    ctx.fillStyle = halo;
+    ctx.fillRect(sx - R * 8, sy - R * 8, R * 16, R * 16);
+    ctx.fillStyle = sun > 0.4 ? `rgba(${col},0.95)` : C.sun;
+    ctx.beginPath();
+    ctx.arc(sx, sy, R * (1 + sun * 0.25), 0, Math.PI * 2);
+    ctx.fill();
   }
 
   drawClouds(ctx, art, w, h, camX, ppm, time, factor, speed, scale, layer, alpha) {
@@ -727,6 +779,10 @@ class Terrain {
     const snow = this.level.trees.snow;
     for (const t of this.treesInRange(xMin - 3, xMax + 3)) {
       const y = this.heightAt(t.x);
+      if (typeof drawGroundShadow !== 'undefined') {
+        const L = this.light || { night: 0, sun: 0 };
+        drawGroundShadow(ctx, this, t.x - 0.3 - L.sun * 1.6, 1.6 + L.sun * 3, 0.35, 0.3 * (1 - L.night / 0.58));
+      }
       drawTree(ctx, t.x, y, t.h, t.kind, snow, t.anchor);
     }
   }
