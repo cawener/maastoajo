@@ -363,6 +363,7 @@ function buildWorld(levelId, fixedSeed) {
   game.particles = [];
   game.birds = [];
   game.crates = [];
+  game.shards = [];
   game.crateNextX = SPAWN_X + 40 + Math.random() * 40;
   sound.voice = cfg.model.voice || { pitch: 1, tone: 1, knock: 1 };
   game.birdNextX = SPAWN_X + 25 + Math.random() * 30;
@@ -1126,27 +1127,30 @@ function drawTracks(xMin, xMax) {
 
 function emitDust(car, inp) {
   const t = game.terrain;
-  // Dieselin pakokaasu: kaasua painettaessa mustia savupöllähdyksiä
+  // Dieselin pakokaasu: kaasun painalluksesta musta pöllähdys, tasaisella kaasulla ohut harmaa savu
   const ex = car.cfg.model.exhaust;
+  car.gasT = inp.gas ? (car.gasT || 0) + DT : 0;
   if (ex && !isElectric() && game.fuel > 0 && game.particles.length < 200) {
-    const rate = inp.gas ? 0.45 : 0.06;
+    const kick = inp.gas ? Math.max(0, 1 - car.gasT / 1.2) : 0; // 1 heti painalluksen jälkeen -> 0
+    const rate = inp.gas ? 0.22 + 0.4 * kick : 0.05;
     if (Math.random() < rate) {
       const p = car.chassis.getWorldPoint(planck.Vec2(ex[0], ex[1]));
       const back = car.chassis.getWorldVector(planck.Vec2(-1, 0));
       const v = car.chassis.getLinearVelocity();
+      const shade = 10 * Math.round((70 + (1 - kick) * 60 + Math.random() * 20) / 10);
       game.particles.push({
         x: p.x,
         y: p.y,
         vx: back.x * (1.5 + Math.random()) + v.x * 0.5,
         vy: back.y * 1.5 + 0.4 + Math.random() * 0.4,
         t: 0,
-        life: inp.gas ? 1.3 + Math.random() * 0.8 : 0.9,
-        size: 0.09 + Math.random() * 0.06,
-        color: inp.gas ? (Math.random() < 0.5 ? '#2e2e2e' : '#454545') : '#9a9a9a',
+        life: inp.gas ? 1.0 + Math.random() * 0.6 + kick * 0.6 : 0.9,
+        size: 0.08 + Math.random() * 0.05 + kick * 0.04,
+        color: inp.gas ? `rgb(${shade},${shade},${shade})` : '#a8a8a8',
         smoke: true,
         soft: true,
         grow: 3.5,
-        alpha: inp.gas ? 0.65 : 0.4,
+        alpha: inp.gas ? 0.28 + 0.32 * kick : 0.3,
       });
     }
   }
@@ -1441,6 +1445,7 @@ function render() {
   drawBirds(xMin, xMax);
   drawAnimals(xMin, xMax);
   drawCrates(xMin, xMax);
+  drawShards(xMin, xMax);
   drawParticles();
   drawGhost();
   drawCarShadow(car);
@@ -1905,20 +1910,39 @@ function updateCrates() {
   const wx = game.car.wheels.map((w) => w.getPosition().x);
   const wMin = Math.min(...wx) + 0.2;
   const wMax = Math.max(...wx) - 0.2;
+  const carBodies = game.car.bodies;
   for (const c of game.crates) {
     // Auton alle kiilautunut laatikko murskautuu (ei jää pohjasta kiinni).
     const cp = c.body.getPosition();
     if (cp.x > wMin && cp.x < wMax && cp.y < game.car.position.y + 0.2) c.smash = true;
-    if (c.hit && !c.smash) continue;
+    // Auton puskema laatikko hajoaa hetken päästä, ettei auto työnnä edellään laatikkoriviä.
+    if (!c.smash && touchesAny(c.body, carBodies)) {
+      c.push = (c.push || 0) + DT;
+      if (c.push > 0.25) c.smash = true;
+    }
+    if (c.hit && !c.smash) {
+      c.hitT = (c.hitT || 0) + DT;
+      if (c.hitT > 0.7 + c.seed * 0.6) c.smash = true;
+      else continue;
+    }
     const v = c.body.getLinearVelocity().length();
     if (c.smash || v > 2.2 || Math.abs(c.body.getAngle()) > 0.6) {
-      if (c.smash) c.gone = true;
+      if (c.smash && !c.gone) {
+        c.gone = true;
+        crateShards(c);
+      }
       if (c.hit) continue;
       c.hit = true;
       game.runCoins += CRATE_COINS;
       game.run.crates = (game.run.crates || 0) + 1;
       const p = c.body.getPosition();
-      game.floaters.push({ x: p.x, y: p.y + 0.8, text: `RYTINÄ +${CRATE_COINS}`, t: 0, color: '#ffcf7a' });
+      // Samanaikaiset rikkoutumiset yhdeksi tekstiksi (ei päällekkäistä sotkua)
+      const prev = game.floaters.find((f) => f.crates && f.t < 0.6);
+      if (prev) {
+        prev.crates++;
+        prev.text = `RYTINÄ ×${prev.crates} +${prev.crates * CRATE_COINS}`;
+        prev.t = Math.min(prev.t, 0.15);
+      } else game.floaters.push({ x: p.x, y: p.y + 0.8, text: `RYTINÄ +${CRATE_COINS}`, t: 0, color: '#ffcf7a', crates: 1 });
       sound.thump(0.25, 220);
       sound.tick(0.12, 1800, 0.05);
       for (let i = 0; i < 8; i++) {
@@ -1935,6 +1959,88 @@ function updateCrates() {
     game.world.destroyBody(c.body);
     return false;
   });
+}
+
+function touchesAny(body, others) {
+  for (let e = body.getContactList(); e; e = e.next) {
+    if (e.contact.isTouching() && others.includes(e.other)) return true;
+  }
+  return false;
+}
+
+// Rikkoutuva laatikko: lautoja ja säleitä lentää.
+function crateShards(c) {
+  const p = c.body.getPosition();
+  const v = c.body.getLinearVelocity();
+  const cv = game.car.chassis.getLinearVelocity();
+  sound.thump(0.18, 260);
+  for (let i = 0; i < 6; i++) {
+    game.shards.push({
+      x: p.x + (Math.random() - 0.5) * CRATE,
+      y: p.y + (Math.random() - 0.5) * CRATE,
+      vx: v.x * 0.5 + cv.x * 0.6 + (Math.random() - 0.3) * 4,
+      vy: 1.5 + Math.random() * 3.5,
+      a: Math.random() * Math.PI,
+      va: (Math.random() - 0.5) * 18,
+      len: CRATE * (0.45 + Math.random() * 0.55),
+      t: 0,
+      life: 1.1 + Math.random() * 0.6,
+    });
+  }
+  for (let i = 0; i < 6; i++) {
+    game.particles.push({
+      x: p.x, y: p.y, vx: (Math.random() - 0.3) * 4, vy: 0.5 + Math.random() * 2, t: 0,
+      life: 0.5 + Math.random() * 0.4, size: 0.03 + Math.random() * 0.04, color: '#c9a06a',
+    });
+  }
+}
+
+function updateShards(dt) {
+  const t = game.terrain;
+  for (const s of game.shards) {
+    s.t += dt;
+    s.vy -= 9.8 * dt;
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    s.a += s.va * dt;
+    const gy = t.heightAt(s.x) + 0.03;
+    if (s.y < gy) {
+      // Lauta pomppaa ja jää maahan
+      s.y = gy;
+      s.vy = Math.abs(s.vy) * 0.25;
+      s.vx *= 0.5;
+      s.va *= 0.4;
+      if (s.vy < 0.4) {
+        s.vy = 0;
+        s.va = 0;
+        s.vx *= 0.8;
+        // Maassa lauta asettuu maan suuntaiseksi
+        const slope = Math.atan2(t.heightAt(s.x + 0.2) - t.heightAt(s.x - 0.2), 0.4);
+        s.a = slope;
+      }
+    }
+  }
+  game.shards = game.shards.filter((s) => s.t < s.life + 2.5);
+}
+
+function drawShards(xMin, xMax) {
+  if (!game.shards) return;
+  ctx.lineCap = 'butt';
+  for (const s of game.shards) {
+    if (s.x < xMin - 1 || s.x > xMax + 1) continue;
+    const fade = Math.max(0, Math.min(1, (s.life + 2.5 - s.t) / 0.8));
+    if (fade <= 0) continue;
+    ctx.globalAlpha = fade;
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate(s.a);
+    ctx.fillStyle = '#b98a4e';
+    ctx.fillRect(-s.len / 2, -0.045, s.len, 0.09);
+    ctx.fillStyle = '#6e4a22';
+    ctx.fillRect(-s.len / 2, 0.025, s.len, 0.02);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
 }
 
 function drawCrates(xMin, xMax) {
@@ -2209,24 +2315,72 @@ function drawGhost() {
 // ---------- Mutaroiskeet ruudulla ----------
 function addSplat(kind) {
   const look = PIT_LOOK[kind] || PIT_LOOK.mud;
-  const r = (12 + Math.random() * 30) * Math.max(0.7, W / 1100);
+  const r = (10 + Math.random() * 26) * Math.max(0.7, W / 1100);
+  // Epäsäännöllinen läiskä: säde vaihtelee kulman mukaan (pari aaltoa + kohinaa)
+  const n = 18;
+  const ph1 = Math.random() * 6.28, ph2 = Math.random() * 6.28;
+  const edge = [];
+  for (let k = 0; k < n; k++) {
+    const a = (k / n) * Math.PI * 2;
+    edge.push(0.78 + 0.14 * Math.sin(a * 3 + ph1) + 0.08 * Math.sin(a * 5 + ph2) + Math.random() * 0.12);
+  }
+  // Roiskepisarat lentävät yhteen suuntaan (sinne mistä kokkare tuli)
+  const dir = Math.random() * Math.PI * 2;
   const drops = [];
-  for (let k = 0; k < 5; k++) {
-    const a = Math.random() * Math.PI * 2;
-    const d = r * (0.9 + Math.random() * 0.9);
-    drops.push([Math.cos(a) * d, Math.sin(a) * d, r * (0.12 + Math.random() * 0.2)]);
+  const nd = 3 + Math.floor(Math.random() * 5);
+  for (let k = 0; k < nd; k++) {
+    const a = dir + (Math.random() - 0.5) * 1.8;
+    const d = r * (1.1 + Math.random() * 1.1);
+    drops.push([Math.cos(a) * d, Math.sin(a) * d, r * (0.06 + Math.random() * 0.13)]);
+  }
+  // 0–2 valumaa alareunasta
+  const drips = [];
+  const ndr = Math.random() < 0.35 ? 0 : Math.random() < 0.7 ? 1 : 2;
+  for (let k = 0; k < ndr; k++) {
+    drips.push({ x: (Math.random() - 0.5) * r * 1.1, w: r * (0.1 + Math.random() * 0.1), len: r * (0.6 + Math.random() * 1.4), d: 0 });
   }
   game.splats.push({
     x: W * (0.05 + Math.random() * 0.9),
     y: H * (0.2 + Math.random() * 0.75),
     r,
+    rot: Math.random() * Math.PI * 2,
+    edge,
     drops,
+    drips,
     color: look.splash,
     rim: look.top,
     t: 0,
     life: 2.5 + Math.random() * 2,
-    drip: 0,
   });
+}
+
+function splatPath(s) {
+  const n = s.edge.length;
+  const pts = s.edge.map((e, k) => {
+    const a = (k / n) * Math.PI * 2 + s.rot;
+    return [s.x + Math.cos(a) * s.r * e, s.y + Math.sin(a) * s.r * e];
+  });
+  // Pehmeä ääriviiva: kaaret pisteiden puoliväleistä
+  ctx.moveTo((pts[n - 1][0] + pts[0][0]) / 2, (pts[n - 1][1] + pts[0][1]) / 2);
+  for (let k = 0; k < n; k++) {
+    const p = pts[k], q = pts[(k + 1) % n];
+    ctx.quadraticCurveTo(p[0], p[1], (p[0] + q[0]) / 2, (p[1] + q[1]) / 2);
+  }
+  ctx.closePath();
+  for (const [dx, dy, rr] of s.drops) {
+    ctx.moveTo(s.x + dx + rr, s.y + dy);
+    ctx.arc(s.x + dx, s.y + dy, rr, 0, Math.PI * 2);
+  }
+  // Valumat: kapeneva noru ja pisara päässä
+  for (const d of s.drips) {
+    if (d.d < 1) continue;
+    const x0 = s.x + d.x, y0 = s.y + s.r * 0.3;
+    ctx.moveTo(x0 - d.w, y0);
+    ctx.quadraticCurveTo(x0 - d.w * 0.4, y0 + d.d * 0.6, x0 - d.w * 0.45, y0 + d.d);
+    ctx.arc(x0, y0 + d.d, d.w * 0.45, Math.PI, 0, true);
+    ctx.quadraticCurveTo(x0 + d.w * 0.4, y0 + d.d * 0.6, x0 + d.w, y0);
+    ctx.closePath();
+  }
 }
 
 function drawSplats() {
@@ -2234,27 +2388,26 @@ function drawSplats() {
   ctx.save();
   for (const s of game.splats) {
     s.t += 1 / 60;
-    s.drip = Math.min(s.r * 1.6, s.drip + (s.r / 40) * (game.state === 'playing' ? 1 : 0));
+    if (game.state === 'playing') {
+      for (const d of s.drips) d.d = Math.min(d.len, d.d + d.len / 70);
+    }
     const a = Math.max(0, 1 - Math.max(0, s.t - s.life * 0.6) / (s.life * 0.4));
-    ctx.globalAlpha = 0.7 * a;
+    // Yksi polku ja yksi täyttö: päällekkäiset osat eivät tummu.
+    ctx.globalAlpha = 0.72 * a;
     ctx.fillStyle = s.color;
     ctx.beginPath();
-    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-    for (const [dx, dy, rr] of s.drops) {
-      ctx.moveTo(s.x + dx + rr, s.y + dy);
-      ctx.arc(s.x + dx, s.y + dy, rr, 0, Math.PI * 2);
-    }
+    splatPath(s);
     ctx.fill();
-    // Valuma alaspäin
-    ctx.fillRect(s.x - s.r * 0.18, s.y, s.r * 0.36, s.drip);
-    ctx.beginPath();
-    ctx.arc(s.x, s.y + s.drip, s.r * 0.22, 0, Math.PI * 2);
-    ctx.fill();
+    // Tummempi reuna antaa läiskälle paksuutta
+    ctx.globalAlpha = 0.25 * a;
+    ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+    ctx.lineWidth = Math.max(1, s.r * 0.06);
+    ctx.stroke();
     // Märkä kiilto
-    ctx.globalAlpha = 0.45 * a;
+    ctx.globalAlpha = 0.4 * a;
     ctx.fillStyle = s.rim;
     ctx.beginPath();
-    ctx.ellipse(s.x - s.r * 0.35, s.y - s.r * 0.35, s.r * 0.3, s.r * 0.15, -0.6, 0, Math.PI * 2);
+    ctx.ellipse(s.x - s.r * 0.3, s.y - s.r * 0.32, s.r * 0.26, s.r * 0.1, -0.6, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
@@ -2870,6 +3023,7 @@ function frame(t) {
     game.alpha = acc / DT;
     updateEffects(dt);
     updateParticles(dt);
+    if (game.shards) updateShards(dt);
     updateCamera(dt);
     // Kamera loitontaa hieman vauhdissa.
     const speed = game.car.chassis.getLinearVelocity().length();
