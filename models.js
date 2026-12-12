@@ -189,11 +189,6 @@ function drawUnderGeneric(ctx, car, wl) {
     for (const x of [fx0 + 0.35, (fx0 + fx1) / 2, fx1 - 0.35]) mBox(ctx, x - 0.07, fy1, x + 0.07, Math.max(fy1, sill + 0.03), '#2a2a2a');
   }
   mBox(ctx, fx0, fy0, fx1, fy1, '#1e1e1e');
-  if (M.subframe) {
-    const [sx0, sx1, sy0, sy1] = M.subframe;
-    mBox(ctx, sx0, sy0 - drop, sx1, sy1, '#232323');
-    for (let x = sx0 + 0.15; x < sx1; x += 0.55) mBox(ctx, x - 0.04, sy0 - drop, x + 0.04, sy1, '#2e2e2e');
-  }
 }
 
 // Lisävarusteet malleille, joilla ei ole omaa piirtoa (BJ40:llä on).
@@ -358,15 +353,13 @@ function drawMonster(ctx, car) {
 // Hirviöauton alusta: putkirunko, näkyvät akselit ja kaksi jousta per pyörä.
 function drawUnderMonster(ctx, car, wl) {
   const cfg = car.cfg;
-  // Runko ulottuu korin pohjaan asti (kori pultattu runkoon)
-  mBox(ctx, -1.25, -0.42, 1.25, -0.15, '#262626');
-  mBox(ctx, -1.25, -0.2, 1.25, -0.16, '#1a1a1a');
+  mBox(ctx, -1.25, -0.27, 1.25, -0.15, '#262626');
   const axles = [cfg.rearWheelX, cfg.frontWheelX];
   wl.forEach((w, i) => {
     const ax = axles[i];
     const dir = ax < 0 ? 1 : -1;
-    mLine(ctx, [[ax + dir * 0.75, -0.36], [w.x, w.y + 0.04]], '#3a3a3a', 0.06, 'round');
-    mLine(ctx, [[ax + dir * 0.75, -0.2], [w.x, w.y + 0.12]], '#3a3a3a', 0.05, 'round');
+    mLine(ctx, [[ax + dir * 0.75, -0.24], [w.x, w.y + 0.04]], '#3a3a3a', 0.06, 'round');
+    mLine(ctx, [[ax + dir * 0.75, -0.17], [w.x, w.y + 0.12]], '#3a3a3a', 0.05, 'round');
     for (const off of [-0.22, 0.22]) {
       const top = [ax + off * 1.2, -0.15];
       const bot = [w.x + off * 0.5, w.y + 0.08];
@@ -412,10 +405,13 @@ function drawUnimog(ctx, car) {
   mLine(ctx, [[0.78, 0.5], [0.78, 1.55]], '#222', 0.07);
   mBox(ctx, 0.73, 1.52, 0.83, 1.6, '#111');
   // Lava: pohja ja laidat
-  mBox(ctx, -2.05, 0.1, 0.75, 0.22, '#2a2a2a');
-  mPoly(ctx, [[-2.05, 0.22], [0.75, 0.22], [0.75, 0.66], [-2.05, 0.66]], mPaint(ctx, cfg, 0.22, 0.66), 'rgba(0,0,0,0.55)', 0.02);
-  for (let x = -1.85; x < 0.7; x += 0.4) mLine(ctx, [[x, 0.24], [x, 0.64]], 'rgba(0,0,0,0.25)', 0.025);
-  mLine(ctx, [[-2.05, 0.64], [0.75, 0.64]], 'rgba(255,255,255,0.25)', 0.015);
+  // Lava lepää suoraan rungon päällä; takapyörälle kaari-aukko
+  mCutArches(ctx, [M.arches[0]], () => {
+    mBox(ctx, -2.05, -0.15, 0.75, -0.03, '#2a2a2a');
+    mPoly(ctx, [[-2.05, -0.03], [0.75, -0.03], [0.75, 0.41], [-2.05, 0.41]], mPaint(ctx, cfg, -0.03, 0.41), 'rgba(0,0,0,0.55)', 0.02);
+    for (let x = -1.85; x < 0.7; x += 0.4) mLine(ctx, [[x, -0.01], [x, 0.39]], 'rgba(0,0,0,0.25)', 0.025);
+    mLine(ctx, [[-2.05, 0.39], [0.75, 0.39]], 'rgba(255,255,255,0.25)', 0.015);
+  });
   // Takalokasuoja
   const rx = cfg.rearWheelX;
   ctx.strokeStyle = '#1e1e1e';
@@ -672,7 +668,7 @@ const CAR_MODELS = {
       [[[-0.55, 0.4], [0.62, 0.4], [0.25, 0.98], [-0.55, 0.98]], 0.4, 0.4, 'cabin'],
     ],
     arches: [],
-    frame: [-1.25, 1.25, -0.42, -0.15],
+    frame: [-1.25, 1.25, -0.27, -0.15],
     dirt: [-1.6, 1.62, -0.15, 0.4],
     hook: [1.72, -0.1],
     exhaust: [-1.5, -0.2],
@@ -704,15 +700,13 @@ const CAR_MODELS = {
     wheelY: -0.6,
     fixtures: [
       [[[-2.0, -0.38], [2.4, -0.38], [2.4, -0.15], [-2.0, -0.15]], 6, 0.2, 'chassis'],
-      [[[-2.05, -0.15], [0.85, -0.15], [0.85, 0.62], [-2.05, 0.62]], 0.8, 0.3, 'chassis'],
+      [[[-2.05, -0.15], [0.85, -0.15], [0.85, 0.42], [-2.05, 0.42]], 0.8, 0.3, 'chassis'],
       [[[0.85, -0.15], [2.55, -0.15], [2.55, 0.45], [0.85, 0.45]], 2.0, 0.2, 'chassis'],
       [[[0.85, 0.45], [2.3, 0.45], [2.12, 1.36], [0.9, 1.36]], 0.4, 0.4, 'cabin'],
       [[[2.4, -0.25], [2.65, -0.2], [2.65, 0.0], [2.4, 0.0]], 1, 0.15, 'chassis'],
     ],
     arches: [[-1.45, -0.6, 0.66, -0.12], [1.45, -0.6, 0.66, -0.12]],
     frame: [-2.0, 2.4, -0.38, -0.15],
-    // Lavan apurunko: lava lepää rungon päällä
-    subframe: [-2.0, 0.75, -0.16, 0.1],
     dirt: [0.85, 2.53, -0.12, 0.55],
     hook: [2.64, -0.1],
     exhaust: [0.78, 1.58],
