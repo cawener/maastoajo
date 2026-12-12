@@ -187,6 +187,12 @@
     #btn-low, #btn-winch { bottom: calc(150px + env(safe-area-inset-bottom)); width: 64px; height: 64px; font-size: 14px; }
     #btn-low { left: calc(46px + env(safe-area-inset-left)); }
     #btn-winch { right: calc(46px + env(safe-area-inset-right)); font-size: 11px; }
+    /* Matala vaakanäyttö: 4L ja vinssi isojen nappien viereen, ettei 4L peitä kierroslukumittaria */
+    @media (max-height: 500px) {
+      #btn-low, #btn-winch { bottom: calc(46px + env(safe-area-inset-bottom)); }
+      #btn-low { left: calc(150px + env(safe-area-inset-left)); }
+      #btn-winch { right: calc(150px + env(safe-area-inset-right)); }
+    }
     body.touch.driving .touch-btn { display: flex; }
     body.touch.driving:not(.has-winch) #btn-winch { display: none; }
 
@@ -241,15 +247,15 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/planck@1.4.2/dist/planck.min.js"></script>
-  <script src="terrain.js?v=41"></script>
-  <script src="art.js?v=41"></script>
-  <script src="vehicle.js?v=41"></script>
-  <script src="models.js?v=41"></script>
-  <script src="pickups.js?v=41"></script>
-  <script src="missions.js?v=41"></script>
-  <script src="shop.js?v=41"></script>
-  <script src="audio.js?v=41"></script>
-  <script src="post.js?v=41"></script>
-  <script src="game.js?v=41"></script>
+  <script src="terrain.js?v=42"></script>
+  <script src="art.js?v=42"></script>
+  <script src="vehicle.js?v=42"></script>
+  <script src="models.js?v=42"></script>
+  <script src="pickups.js?v=42"></script>
+  <script src="missions.js?v=42"></script>
+  <script src="shop.js?v=42"></script>
+  <script src="audio.js?v=42"></script>
+  <script src="post.js?v=42"></script>
+  <script src="game.js?v=42"></script>
 </body>
 </html>
