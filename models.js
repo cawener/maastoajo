@@ -532,6 +532,7 @@ const CAR_MODELS = {
   },
   niva: {
     id: 'niva',
+    leaf: true,
     voice: { pitch: 1.25, tone: 1.15, knock: 0.35 },
     horn: [440, 554],
     name: 'Niva',
@@ -566,6 +567,7 @@ const CAR_MODELS = {
   },
   hilux: {
     id: 'hilux',
+    leaf: true,
     voice: { pitch: 1.08, tone: 1.05, knock: 0.9 },
     horn: [392, 494],
     name: 'Hilux',
