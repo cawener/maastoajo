@@ -163,7 +163,7 @@ function drawUnderGeneric(ctx, car, wl) {
   const M = cfg.model;
   // Korotus: runko laskeutuu korin alle ja kori nojaa korotuspalojen varaan,
   // jotta isoilla renkailla pyörät eivät näytä irrallisilta.
-  const drop = Math.max(0, (cfg.rideHeight || 0) * 0.8);
+  const drop = frameDrop(cfg);
   const sill = M.dirt ? M.dirt[2] : -10;
   ctx.save();
   // Pyöränkotelon sisus vain korin sisällä (ei korin alareunan alapuolella)
@@ -189,15 +189,6 @@ function drawUnderGeneric(ctx, car, wl) {
     for (const x of [fx0 + 0.35, (fx0 + fx1) / 2, fx1 - 0.35]) mBox(ctx, x - 0.07, fy1, x + 0.07, Math.max(fy1, sill + 0.03), '#2a2a2a');
   }
   mBox(ctx, fx0, fy0, fx1, fy1, '#1e1e1e');
-  const axles = [cfg.rearWheelX, cfg.frontWheelX];
-  wl.forEach((w, i) => {
-    const ax = axles[i];
-    const dir = ax < 0 ? 1 : -1;
-    // Tukivarsi rungosta akselille
-    mLine(ctx, [[ax + dir * 0.55, fy0 + 0.02], [w.x, w.y]], '#262626', 0.06, 'round');
-    // Iskunvaimennin; korotussarjassa keltainen
-    mLine(ctx, [[ax + 0.25, fy1], [w.x + 0.12, w.y + 0.05]], cfg.lift ? '#e0b020' : M.shock || '#555', 0.055, 'round');
-  });
 }
 
 // Lisävarusteet malleille, joilla ei ole omaa piirtoa (BJ40:llä on).

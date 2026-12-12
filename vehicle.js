@@ -17,6 +17,10 @@ const TIRE_SIZES = [
 // Yli 35" renkaat eivät mahdu vakiokoteloihin: kori nousee automaattisesti
 // niin, että renkaan yläreuna pysyy samalla kohdalla (korirunkokorotus).
 const TIRE_FIT_R = 0.445;
+// Korotuksessa runko laskeutuu osittain korin alle; loput nostosta tehdään
+// jousien kaarella, korotuspaloilla ja pidemmillä ripustimilla/sakkeleilla.
+const FRAME_DROP = 0.45;
+const frameDrop = (cfg) => Math.max(0, (cfg.rideHeight || 0) * FRAME_DROP);
 const BUMP_STOP_TRAVEL = 0.13; // suurin jousto ylöspäin lepoasennosta (m)
 
 // Korotussarja: 0, 2", 4", 6" (metreinä). Pyörät alemmas koriin nähden.
@@ -603,93 +607,159 @@ class Vehicle {
     }
   }
 
-  // Iskunvaimennin + kierrejousi korista navalle ja tukivarsi rungosta navalle.
-  // Yläpää on korin sisällä (kori peittää sen), joten jousi "tulee" korin alta.
+  // Lehtijousitus kaikille autoille: kaareva lehtipaketti (lehdet lyhenevät
+  // alaspäin), keskellä U-pultit akselille, sisäpäässä kiinteä ripustin ja
+  // ulkopäässä heiluva sakkeli runkoon sekä iskunvaimennin. Jousi oikenee
+  // joustaessa ja kaartuu roikkuessa; korotuksessa kaari ja korotuspala kasvavat.
+  // Piirretään renkaan taakse, joten näkyvät jousen päät renkaan molemmin puolin.
   drawSuspension(ctx, wl) {
     const cfg = this.cfg;
     const M = cfg.model;
-    // BJ40:llä on omat lehtijouset ja iskarit (drawUnderbody)
-    if (!M.draw) return;
     const r = cfg.wheelRadius;
-    const sill = M.dirt ? M.dirt[2] : -0.3;
-    const frameY = (M.frame ? M.frame[2] : sill - 0.06) - Math.max(0, (cfg.rideHeight || 0) * 0.8);
+    const drop = frameDrop(cfg);
+    const sill = M.dirt ? M.dirt[2] : BJ40.sill;
+    const [fx0, fx1, fbRaw] = M.frame || [-1.75, 1.7, -0.42];
+    const [bx0, bx1] = M.dirt ? [M.dirt[0], M.dirt[1]] : [BJ40.rear, BJ40.nose];
+    const fb = fbRaw - drop; // rungon alareuna
     const axles = [cfg.rearWheelX, cfg.frontWheelX];
-    const springCol = cfg.lift ? '#e0b020' : M.spring || '#c8402e';
-    ctx.lineCap = 'round';
+    const lift = cfg.lift || 0;
+    const leaves = 5 + Math.round(lift / 0.05);
+    const t = 0.03; // lehden paksuus
+    const steel = '#3a3e44';
+    const shine = '#80868e';
     ctx.lineJoin = 'round';
+    const poly = (pts, col) => {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.closePath();
+      ctx.fill();
+    };
+    const seg = (x0, y0, x1, y1, col, w, cap = 'round') => {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = w;
+      ctx.lineCap = cap;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    };
+    const eye = (x, y) => {
+      ctx.fillStyle = steel;
+      ctx.beginPath();
+      ctx.arc(x, y, 0.036, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0d0d0d';
+      ctx.beginPath();
+      ctx.arc(x, y, 0.018, 0, Math.PI * 2);
+      ctx.fill();
+    };
     wl.forEach((w, i) => {
-      const inward = axles[i] < 0 ? 1 : -1;
-      const hub = [w.x, w.y];
-      // Tukivarsi: rungosta navalle (paksu, tumma)
-      const armRoot = [axles[i] + inward * Math.min(0.9, r * 1.5), frameY + 0.02];
-      ctx.strokeStyle = '#1c1c1c';
-      ctx.lineWidth = 0.1;
-      ctx.beginPath();
-      ctx.moveTo(armRoot[0], armRoot[1]);
-      ctx.lineTo(hub[0], hub[1]);
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-      ctx.lineWidth = 0.025;
-      ctx.beginPath();
-      ctx.moveTo(armRoot[0], armRoot[1] + 0.03);
-      ctx.lineTo(hub[0], hub[1] + 0.03);
-      ctx.stroke();
-      // Iskari: yläkiinnike hieman sisempänä korin alla
-      const top = [axles[i] + inward * 0.22, sill + 0.12];
-      const dx = hub[0] - top[0];
-      const dy = hub[1] - top[1];
-      const len = Math.hypot(dx, dy) || 1;
-      const ux = dx / len;
-      const uy = dy / len;
-      const nx = -uy;
-      const ny = ux;
-      const mid = [top[0] + dx * 0.55, top[1] + dy * 0.55];
-      // Mäntävarsi (kromi) alaosassa, runko-osa yläosassa
-      ctx.strokeStyle = '#d9dcdf';
-      ctx.lineWidth = 0.04;
-      ctx.beginPath();
-      ctx.moveTo(mid[0], mid[1]);
-      ctx.lineTo(hub[0], hub[1]);
-      ctx.stroke();
-      ctx.strokeStyle = '#2f3237';
-      ctx.lineWidth = 0.085;
-      ctx.beginPath();
-      ctx.moveTo(top[0], top[1]);
-      ctx.lineTo(mid[0], mid[1]);
-      ctx.stroke();
-      // Kierrejousi iskarin ympärillä (venyy ja painuu pyörän mukana)
-      const coils = 6;
-      const sLen = len * 0.62;
-      const amp = 0.075;
-      ctx.strokeStyle = springCol;
-      ctx.lineWidth = 0.032;
-      ctx.beginPath();
-      for (let k = 0; k <= coils * 2; k++) {
-        const t = k / (coils * 2);
-        const side = k === 0 || k === coils * 2 ? 0 : k % 2 ? 1 : -1;
-        const px = top[0] + ux * sLen * t + nx * amp * side;
-        const py = top[1] + uy * sLen * t + ny * amp * side;
-        if (k) ctx.lineTo(px, py);
-        else ctx.moveTo(px, py);
+      const ax = axles[i];
+      const out = ax < 0 ? -1 : 1; // auton päätyä kohti
+      const dyLive = w.y - cfg.wheelY; // + = jousi painuu kasaan
+      // Jousen puolipituudet: sisäpää (ripustin) ja ulkopää (sakkeli)
+      const reach = Math.max(0.55, r + 0.34);
+      const lin = Math.max(0.35, Math.min(reach, Math.abs(ax) - 0.25));
+      const lout = Math.max(0.3, Math.min(reach, out > 0 ? bx1 - 0.1 - ax : ax - bx0 - 0.1));
+      // Silmät rungon alla, mutta korin alareunan alapuolella, jotta ne näkyvät
+      const eyeY = Math.min(fb, sill - 0.02) - 0.07;
+      const arch0 = 0.1 + lift * 0.6; // kaari levossa
+      const arch = Math.max(-0.05, arch0 - dyLive);
+      const cy = eyeY - arch; // päälehden keskikohta (liikkuu akselin mukana)
+      const cx = w.x;
+      // Ripustin (kiinteä) ja sakkeli; sakkeli kääntyy kun jousi pitenee
+      const hx = ax - out * lin;
+      const sx0 = ax + out * lout;
+      const S = 0.1;
+      const P = [sx0 + out * 0.05, eyeY + Math.sqrt(S * S - 0.05 * 0.05)];
+      const grow = Math.max(-0.07, Math.min(0.07, ((arch0 * arch0 - arch * arch) * 2) / (3 * lout)));
+      const ex = sx0 + out * grow;
+      const ey = P[1] - Math.sqrt(Math.max(0.0004, S * S - (ex - P[0]) ** 2));
+      const ends = out > 0 ? [[hx, eyeY], [ex, ey]] : [[ex, ey], [hx, eyeY]];
+      const [L, R] = ends;
+      // Lehden käyrä: kaksi paraabelin puolikasta silmistä keskelle
+      const leaf = (k) => {
+        const f = k === 0 ? 1 : Math.max(0.22, 0.97 - k * (0.68 / leaves));
+        const pts = [];
+        const n = 14;
+        for (let j = -n; j <= n; j++) {
+          const u = (j / n) * f;
+          const E = u < 0 ? L : R;
+          const x = cx + (E[0] - cx) * Math.abs(u);
+          const y = cy + (E[1] - cy) * u * u - k * t;
+          pts.push([x, y]);
+        }
+        return pts;
+      };
+      const strokePts = (pts, col, wdt, oy = 0) => {
+        ctx.strokeStyle = col;
+        ctx.lineWidth = wdt;
+        ctx.lineCap = 'butt';
+        ctx.beginPath();
+        pts.forEach(([x, y], j) => (j ? ctx.lineTo(x, y + oy) : ctx.moveTo(x, y + oy)));
+        ctx.stroke();
+      };
+
+      // Iskunvaimennin: kori -> akseli, vino sisäänpäin
+      const top = [ax - out * (r * 0.55 + 0.12), Math.max(fb + 0.02, sill + 0.08)];
+      const bot = [cx - out * 0.16, w.y - 0.04];
+      const mid = [top[0] + (bot[0] - top[0]) * 0.55, top[1] + (bot[1] - top[1]) * 0.55];
+      seg(mid[0], mid[1], bot[0], bot[1], '#d9dcdf', 0.035);
+      seg(top[0], top[1], mid[0], mid[1], lift ? '#e0b020' : '#3a3d42', lift ? 0.08 : 0.07);
+      if (lift) seg(top[0], top[1], mid[0], mid[1], 'rgba(255,255,255,0.25)', 0.015);
+      eye(top[0], top[1]);
+      eye(bot[0], bot[1]);
+
+      // Ripustin: tukeva kolmiolevy rungosta silmälle
+      const fy = fb + 0.04;
+      poly([[hx - 0.07, fy], [hx + 0.07, fy], [hx + 0.03, eyeY - 0.01], [hx - 0.03, eyeY - 0.01]], '#1b1c1e');
+      // Sakkelin kiinnike rungossa ja sakkelilevy
+      poly([[P[0] - 0.05, fy], [P[0] + 0.05, fy], [P[0] + 0.025, P[1]], [P[0] - 0.025, P[1]]], '#1b1c1e');
+      // Runko-ulokkeet, jos jousen pää menee rungon ohi
+      const fe = out > 0 ? fx1 : fx0;
+      if ((P[0] - fe) * out > -0.05) poly([[fe, fb], [P[0] + out * 0.06, fb], [P[0] + out * 0.06, fy + 0.06], [fe, fy + 0.06]], '#1e1e1e');
+
+      // Lehtipaketti: lyhimmät alimpana
+      for (let k = leaves - 1; k >= 0; k--) {
+        const pts = leaf(k);
+        strokePts(pts, '#121314', t + 0.004);
+        strokePts(pts, steel, t - 0.004);
+        strokePts(pts, shine, 0.006, t * 0.3);
       }
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-      ctx.lineWidth = 0.01;
-      ctx.stroke();
-      // Jousilautanen ja napakiinnike
-      ctx.strokeStyle = '#1c1c1c';
-      ctx.lineWidth = 0.035;
-      ctx.beginPath();
-      ctx.moveTo(top[0] + ux * sLen + nx * 0.1, top[1] + uy * sLen + ny * 0.1);
-      ctx.lineTo(top[0] + ux * sLen - nx * 0.1, top[1] + uy * sLen - ny * 0.1);
-      ctx.stroke();
+      // Ohjainpannat
+      for (const k of [1, 3]) {
+        if (k >= leaves) continue;
+        const pts = leaf(k);
+        for (const pIdx of [5, pts.length - 6]) {
+          const [x, y] = pts[pIdx];
+          ctx.fillStyle = '#34373b';
+          ctx.fillRect(x - 0.015, y - 0.012 - (leaves - 1 - k) * t * 0.3, 0.03, t * (k + 1.2));
+        }
+      }
+      eye(L[0], L[1]);
+      eye(R[0], R[1]);
+      seg(P[0], P[1], ex, ey, '#2c2e31', 0.045);
+      eye(P[0], P[1]);
+      eye(ex, ey);
+
+      // Keskellä: korotuspala, U-pultit ja akselin putki (pääosin renkaan takana)
+      const packBot = cy - (leaves - 1) * t - t / 2;
+      const axTop = w.y + 0.075;
+      const block = packBot - axTop;
+      if (block > 0.01) {
+        ctx.fillStyle = '#3a3a3a';
+        ctx.fillRect(cx - 0.08, axTop, 0.16, block);
+      }
+      const uTop = cy + t;
+      const uBot = Math.min(w.y - 0.09, packBot - 0.02);
+      ctx.fillStyle = '#1f2022';
+      ctx.fillRect(cx - 0.1, uTop - 0.005, 0.2, 0.03);
+      for (const sx of [-0.075, 0.075]) seg(cx + sx, uTop, cx + sx, uBot, '#9a9da1', 0.022, 'butt');
+      ctx.fillRect(cx - 0.1, uBot - 0.02, 0.2, 0.025);
       ctx.fillStyle = '#26282b';
       ctx.beginPath();
-      ctx.arc(hub[0], hub[1], Math.min(r, M.rimMax || 0.43) * 0.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#8a8d91';
-      ctx.beginPath();
-      ctx.arc(hub[0], hub[1], Math.min(r, M.rimMax || 0.43) * 0.09, 0, Math.PI * 2);
+      ctx.arc(cx, w.y, 0.075, 0, Math.PI * 2);
       ctx.fill();
     });
   }
@@ -715,44 +785,13 @@ class Vehicle {
       ctx.fill();
     }
     // Tikasrunko: korotuksessa runko laskeutuu korin alle korotuspalojen varaan
-    const drop = Math.max(0, (cfg.rideHeight || 0) * 0.8);
+    const drop = frameDrop(cfg);
     if (drop > 0.03) {
       ctx.fillStyle = '#2a2a2a';
       for (const x of [-1.45, 0, 1.4]) ctx.fillRect(x - 0.07, -0.32 - drop, 0.14, drop + 0.04);
     }
     ctx.fillStyle = '#1e1e1e';
     ctx.fillRect(-1.75, -0.42 - drop, 3.45, 0.13);
-    // Lehtijouset ja iskunvaimentimet
-    const axles = [cfg.rearWheelX, cfg.frontWheelX];
-    wheelsLocal.forEach((w, i) => {
-      const ax = axles[i];
-      const p0 = [ax - 0.5, -0.36 - drop];
-      const p2 = [ax + 0.5, -0.36 - drop];
-      const m = [w.x, w.y + 0.12];
-      const cx = 2 * m[0] - 0.5 * (p0[0] + p2[0]);
-      const cy = 2 * m[1] - 0.5 * (p0[1] + p2[1]);
-      ctx.strokeStyle = '#262626';
-      ctx.lineCap = 'round';
-      for (const [lw, off] of [[0.06, 0], [0.04, -0.05]]) {
-        ctx.lineWidth = lw;
-        ctx.beginPath();
-        ctx.moveTo(p0[0] + (off ? 0.12 : 0), p0[1] + off);
-        ctx.quadraticCurveTo(cx, cy + off, p2[0] - (off ? 0.12 : 0), p2[1] + off);
-        ctx.stroke();
-      }
-      // Iskunvaimennin; korotussarjassa pitkät keltaiset kaasuiskarit.
-      ctx.strokeStyle = cfg.lift ? '#e0b020' : '#555';
-      ctx.lineWidth = cfg.lift ? 0.065 : 0.05;
-      ctx.beginPath();
-      ctx.moveTo(ax + 0.28, -0.32 - drop);
-      ctx.lineTo(w.x + 0.14, w.y + 0.05);
-      ctx.stroke();
-      if (cfg.lift) {
-        // Korotuspala jousen ja akselin välissä
-        ctx.fillStyle = '#3a3a3a';
-        ctx.fillRect(w.x - 0.09, w.y + 0.09, 0.18, Math.min(0.12, cfg.lift));
-      }
-    });
   }
 
   drawBody(ctx) {
