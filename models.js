@@ -189,6 +189,11 @@ function drawUnderGeneric(ctx, car, wl) {
     for (const x of [fx0 + 0.35, (fx0 + fx1) / 2, fx1 - 0.35]) mBox(ctx, x - 0.07, fy1, x + 0.07, Math.max(fy1, sill + 0.03), '#2a2a2a');
   }
   mBox(ctx, fx0, fy0, fx1, fy1, '#1e1e1e');
+  if (M.subframe) {
+    const [sx0, sx1, sy0, sy1] = M.subframe;
+    mBox(ctx, sx0, sy0 - drop, sx1, sy1, '#232323');
+    for (let x = sx0 + 0.15; x < sx1; x += 0.55) mBox(ctx, x - 0.04, sy0 - drop, x + 0.04, sy1, '#2e2e2e');
+  }
 }
 
 // Lisävarusteet malleille, joilla ei ole omaa piirtoa (BJ40:llä on).
@@ -353,7 +358,9 @@ function drawMonster(ctx, car) {
 // Hirviöauton alusta: putkirunko, näkyvät akselit ja kaksi jousta per pyörä.
 function drawUnderMonster(ctx, car, wl) {
   const cfg = car.cfg;
-  mBox(ctx, -1.25, -0.42, 1.25, -0.3, '#262626');
+  // Runko ulottuu korin pohjaan asti (kori pultattu runkoon)
+  mBox(ctx, -1.25, -0.42, 1.25, -0.15, '#262626');
+  mBox(ctx, -1.25, -0.2, 1.25, -0.16, '#1a1a1a');
   const axles = [cfg.rearWheelX, cfg.frontWheelX];
   wl.forEach((w, i) => {
     const ax = axles[i];
@@ -665,7 +672,7 @@ const CAR_MODELS = {
       [[[-0.55, 0.4], [0.62, 0.4], [0.25, 0.98], [-0.55, 0.98]], 0.4, 0.4, 'cabin'],
     ],
     arches: [],
-    frame: [-1.25, 1.25, -0.42, -0.3],
+    frame: [-1.25, 1.25, -0.42, -0.15],
     dirt: [-1.6, 1.62, -0.15, 0.4],
     hook: [1.72, -0.1],
     exhaust: [-1.5, -0.2],
@@ -704,6 +711,8 @@ const CAR_MODELS = {
     ],
     arches: [[-1.45, -0.6, 0.66, -0.12], [1.45, -0.6, 0.66, -0.12]],
     frame: [-2.0, 2.4, -0.38, -0.15],
+    // Lavan apurunko: lava lepää rungon päällä
+    subframe: [-2.0, 0.75, -0.16, 0.1],
     dirt: [0.85, 2.53, -0.12, 0.55],
     hook: [2.64, -0.1],
     exhaust: [0.78, 1.58],
