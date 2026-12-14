@@ -269,6 +269,8 @@ function currentInput() {
 function toggleLow() {
   if (game.state !== 'playing') return;
   game.low = !game.low;
+  game.highTipShown = false;
+  game.lowClearT = 0;
   document.getElementById('btn-low').classList.toggle('on', game.low);
   showToast(game.low ? 'Alavaihde 4L päällä' : 'Suurivaihde 4H', 1.2);
   sound.click();
@@ -324,6 +326,8 @@ function buildWorld(levelId, fixedSeed) {
   game.runCoins = 0;
   game.fuel = 1;
   game.low = false;
+  game.highTipShown = false;
+  game.lowClearT = 0;
   game.upsideTimer = 0;
   game.emptyTimer = 0;
   game.stuckTimer = 0;
@@ -1017,6 +1021,22 @@ function step() {
       }
     }
 
+    // Vinkki takaisin 4H:lle, kun este on ohitettu ja 4L on jäänyt päälle tasaisella
+    if (game.low && !game.highTipShown) {
+      const clear = !game.pit && !terrain.isRocky(x) && !terrain.zonesInRange(x - 3, x + 30).length
+        && !terrain.pitsInRange(x - 3, x + 30).length;
+      game.lowClearT = clear ? (game.lowClearT || 0) + DT : 0;
+      if (game.lowClearT > 5 && !game.toast) {
+        game.highTipShown = true;
+        const tips = save.tips.high || 0;
+        if (tips < 5) {
+          showToast('Este ohi! Takaisin 4H: S / ↓ (kulkee lujempaa)', 3);
+          save.tips.high = tips + 1;
+          writeSave(save);
+        }
+      }
+    }
+
     // Kaatuminen: hytti osuu maahan selvästi kallistuneena, tai auto jää katolleen.
     const up = car.uprightness();
     if (car.cabinContacts > 0 && up < 0.5) crash('Katolleen!');
@@ -1206,12 +1226,13 @@ function emitDust(car, inp) {
       continue;
     }
     if (surfKind === 'snow' && !rocky) {
+      if (slip < 2 && Math.random() < 0.5) continue; // tasaisessa ajossa vain ohut pöly
       // Lumipöly: kevyt, leijuva puuteripilvi + muutama paakku
       game.particles.push({
         x: p.x + dir * r * 0.5, y: gy + 0.12,
         vx: dir * (0.8 + Math.random() * 2.5) + v.x * 0.4, vy: 0.8 + Math.random() * 2.2, t: 0,
-        life: 1.1 + Math.random() * 0.9, size: 0.14 + Math.random() * 0.18, color: '#ffffff',
-        soft: true, grow: 2.2, alpha: 0.75, floaty: true,
+        life: 0.8 + Math.random() * 0.7, size: 0.1 + Math.random() * 0.14, color: '#ffffff',
+        soft: true, grow: 2, alpha: 0.5, floaty: true,
       });
       if (Math.random() < 0.35) {
         game.particles.push({
@@ -2354,7 +2375,7 @@ function addSplat(kind) {
   });
 }
 
-function splatPath(s) {
+function splatPath(s, outlineOnly) {
   const n = s.edge.length;
   const pts = s.edge.map((e, k) => {
     const a = (k / n) * Math.PI * 2 + s.rot;
@@ -2367,6 +2388,7 @@ function splatPath(s) {
     ctx.quadraticCurveTo(p[0], p[1], (p[0] + q[0]) / 2, (p[1] + q[1]) / 2);
   }
   ctx.closePath();
+  if (outlineOnly) return;
   for (const [dx, dy, rr] of s.drops) {
     ctx.moveTo(s.x + dx + rr, s.y + dy);
     ctx.arc(s.x + dx, s.y + dy, rr, 0, Math.PI * 2);
@@ -2374,11 +2396,12 @@ function splatPath(s) {
   // Valumat: kapeneva noru ja pisara päässä
   for (const d of s.drips) {
     if (d.d < 1) continue;
-    const x0 = s.x + d.x, y0 = s.y + s.r * 0.3;
-    ctx.moveTo(x0 - d.w, y0);
-    ctx.quadraticCurveTo(x0 - d.w * 0.4, y0 + d.d * 0.6, x0 - d.w * 0.45, y0 + d.d);
-    ctx.arc(x0, y0 + d.d, d.w * 0.45, Math.PI, 0, true);
-    ctx.quadraticCurveTo(x0 + d.w * 0.4, y0 + d.d * 0.6, x0 + d.w, y0);
+    // Kierretään samaan suuntaan kuin läiskä, muuten päällekkäinen kohta jää reiäksi.
+    const x0 = s.x + d.x, y0 = s.y;
+    ctx.moveTo(x0 + d.w, y0);
+    ctx.quadraticCurveTo(x0 + d.w * 0.4, y0 + s.r * 0.3 + d.d * 0.6, x0 + d.w * 0.45, y0 + s.r * 0.3 + d.d);
+    ctx.arc(x0, y0 + s.r * 0.3 + d.d, d.w * 0.45, 0, Math.PI, false);
+    ctx.quadraticCurveTo(x0 - d.w * 0.4, y0 + s.r * 0.3 + d.d * 0.6, x0 - d.w, y0);
     ctx.closePath();
   }
 }
@@ -2402,6 +2425,8 @@ function drawSplats() {
     ctx.globalAlpha = 0.25 * a;
     ctx.strokeStyle = 'rgba(0,0,0,0.6)';
     ctx.lineWidth = Math.max(1, s.r * 0.06);
+    ctx.beginPath();
+    splatPath(s, true); // vain läiskän reuna: valumien ääriviivat eivät saa näkyä sen sisällä
     ctx.stroke();
     // Märkä kiilto
     ctx.globalAlpha = 0.4 * a;
