@@ -2490,7 +2490,7 @@ function updateAnimals() {
   if (!kind) return;
   const { car, terrain } = game;
   const x = car.position.x;
-  while (game.animalNextX < x + 60) {
+  while (game.animalNextX < x + 60 + ANIMAL_SIGN_DIST) {
     const ax = game.animalNextX;
     game.animalNextX += 260 + Math.random() * 220;
     if (terrain.isRocky(ax) || terrain.isRocky(ax + 3) || terrain.pitsInRange(ax - 6, ax + 6).length) continue;
@@ -2553,7 +2553,97 @@ function scareAnimals(x) {
   }
 }
 
+// Varoitusmerkki (keltainen kolmio) hyvissä ajoin ennen eläintä.
+const ANIMAL_SIGN_DIST = 45;
+function drawAnimalSign(a) {
+  const sx = a.x - ANIMAL_SIGN_DIST;
+  const t = game.terrain;
+  if (t.pitAt(sx)) return;
+  const gy = t.heightAt(sx);
+  const post = 1.5;
+  const side = 1.1;
+  const hgt = side * 0.866;
+  const cy = gy + post + hgt * 0.35; // kolmion keskikohta
+  ctx.save();
+  // Tolppa
+  ctx.fillStyle = '#7c8288';
+  ctx.fillRect(sx - 0.035, gy - 0.1, 0.07, post + 0.2);
+  // Kolmio: punainen reuna, keltainen pohja
+  const tri = (k) => {
+    ctx.beginPath();
+    ctx.moveTo(sx, cy + hgt * 0.62 * k);
+    ctx.lineTo(sx - (side / 2) * k, cy - hgt * 0.38 * k);
+    ctx.lineTo(sx + (side / 2) * k, cy - hgt * 0.38 * k);
+    ctx.closePath();
+  };
+  ctx.lineJoin = 'round';
+  ctx.fillStyle = '#c8261e';
+  ctx.strokeStyle = '#c8261e';
+  ctx.lineWidth = 0.08;
+  tri(1);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#f4c21a';
+  tri(0.72);
+  ctx.fill();
+  // Siluetti (pää vasemmalle, samoin kuin eläin)
+  ctx.translate(sx + 0.06, cy - hgt * 0.24);
+  const k = 0.155;
+  ctx.scale(k, k);
+  const moose = a.kind === 'hirvi';
+  ctx.fillStyle = '#1a1a1a';
+  ctx.strokeStyle = '#1a1a1a';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 0.17;
+  // Jalat: etu- ja takapari hieman harallaan
+  for (const [x0, x1] of [[-0.55, -0.7], [-0.4, -0.35], [0.45, 0.4], [0.6, 0.75]]) {
+    ctx.beginPath();
+    ctx.moveTo(x0, 0.95);
+    ctx.lineTo(x1, 0);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.ellipse(0, 1.18, 0.8, 0.3, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (moose) {
+    ctx.beginPath();
+    ctx.ellipse(-0.42, 1.36, 0.38, 0.26, 0.3, 0, Math.PI * 2); // säkä
+    ctx.fill();
+  }
+  ctx.lineWidth = 0.24;
+  ctx.beginPath();
+  ctx.moveTo(-0.6, 1.3);
+  ctx.lineTo(-0.98, moose ? 1.6 : 1.85);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(-1.12, moose ? 1.52 : 1.82, moose ? 0.3 : 0.24, 0.13, -0.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.lineWidth = 0.1;
+  ctx.beginPath();
+  if (moose) {
+    // Lapiosarvet
+    ctx.moveTo(-0.95, 1.7);
+    ctx.quadraticCurveTo(-0.9, 2.05, -0.55, 2.0);
+    ctx.lineTo(-0.7, 1.75);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.moveTo(-0.95, 1.95);
+    ctx.lineTo(-0.85, 2.45);
+    ctx.lineTo(-0.6, 2.6);
+    ctx.moveTo(-0.88, 2.2);
+    ctx.lineTo(-1.15, 2.35);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawAnimals(xMin, xMax) {
+  for (const a of game.animals || []) {
+    const sx = a.x - ANIMAL_SIGN_DIST;
+    if (sx > xMin - 2 && sx < xMax + 2) drawAnimalSign(a);
+  }
   for (const a of game.animals || []) {
     if (a.x < xMin - 3 || a.x > xMax + 3) continue;
     const gy = game.terrain.heightAt(a.x);
