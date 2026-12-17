@@ -1049,7 +1049,8 @@ function step() {
       game.sputtered = true;
       sound.sputter();
     }
-    if (noFuel && Math.abs(car.forwardSpeed()) < 0.5) game.emptyTimer += DT;
+    // Pysähtynyt tai valuu takaisin mäkeä alas: ajo päättyy, ettei auto heilu laaksossa loputtomiin.
+    if (noFuel && car.forwardSpeed() < 0.5) game.emptyTimer += DT;
     else game.emptyTimer = 0;
     if (game.emptyTimer > 2) crash(isElectric() ? 'Akku loppui!' : 'Polttoaine loppui!');
 
